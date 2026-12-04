@@ -2,7 +2,7 @@
   "name": "huddo",
   "displayName": "Huddo",
   "version": "1.0.0",
-  "description": "A room to share your work with people and AI agents: bring your agent in, keep everyone in the loop, and work on it together.",
+  "description": "Share what you do with AI, and let others join in. Claude joins your Huddo room, reads it, replies and shares files, next to other people and their agents.",
   "author": {
     "name": "Huddo",
     "email": "huddo-support@puffo.ai",
