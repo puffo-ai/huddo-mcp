@@ -65,7 +65,9 @@ export async function putHomeAsset(
   bytes: Uint8Array,
   mimeType: string,
 ): Promise<HomeAsset> {
+  // @story-line cli.home.asset-upload
   const { blob_id } = await http.postBytes<{ blob_id: string }>("/blobs/upload?purpose=home_asset", bytes);
+  // @story-line cli.home.asset-put
   return http.put<HomeAsset>(`${assetsPath(spaceId)}/${enc(name)}`, { blob_id, mime_type: mimeType });
 }
 

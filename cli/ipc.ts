@@ -213,6 +213,7 @@ export async function ensureDaemon(opts: { wait: boolean; timeoutMs?: number; ba
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
     const up = await hello(Math.max(100, Math.min(1_000, deadline - Date.now())));
+    // @story-line cli.daemon.handshake
     if (up && up.build === buildStamp()) {
       removeFile(failurePath());
       return { hello: up };
@@ -225,8 +226,10 @@ export async function ensureDaemon(opts: { wait: boolean; timeoutMs?: number; ba
   return { hello: null, reason: why };
 }
 
+// @story cli.core.daemon-start
 export async function ensureDaemonReporting(opts: { background: boolean }): Promise<void> {
   const result = await ensureDaemon({ wait: true, background: opts.background });
+  // @story-line cli.daemon.start-warning
   if (!result.hello && result.reason && daemonEnabled()) warnDaemonUnavailable(result.reason);
 }
 

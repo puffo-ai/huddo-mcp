@@ -19,6 +19,7 @@ export function splitTrailingReplyTo(text: string): { text: string; replyTo?: st
 
 export function parseWhen(raw: string, now = Date.now()): number {
   const at = searchTime(raw, now);
+  // @story-line cli.search.bad-time
   if (at === null) throw new UserError(`can't read the time "${raw}": ${SEARCH_TIME_HINT}`);
   return at;
 }

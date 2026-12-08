@@ -1,6 +1,6 @@
 import { parseAttachmentsContent, type AttachmentReference } from "../features/attachments/domain/attachment";
 import { isAppNoteContent } from "./app-note";
-import { quoteMark, quoteOfContent, type MessageQuote } from "./message-quotes";
+import { quoteMark, quoteOfContent, type MessageQuote, type QuoteApps } from "./message-quotes";
 import { isAppTarget } from "./app-links";
 import { choiceOf, closeTargetOf, isCloseContent, optionsOf, type Choice, type ChoiceOption } from "./choices";
 import { formOf, formResponseOf, type FormField, type FormResponse } from "./forms";
@@ -8,6 +8,7 @@ import { previewOf, type LinkPreview } from "./link-preview";
 import { isRevisionContent, parseRevision, type ParsedRevision } from "./revisions";
 import { isWhisperContent, type WhisperContent } from "./whisper";
 import { formatBytes } from "./format-bytes";
+import { shownKeyLines } from "./key-lines";
 
 export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -26,6 +27,8 @@ export interface MessageView {
   formResponse?: FormResponse;
   preview?: LinkPreview;
   quote?: MessageQuote;
+  /** The lines the sender marked as key, already checked against the text. */
+  keyLines?: string[];
 }
 
 /** What one message's content means. Every client reads content through this, and only draws it differently. */
@@ -58,6 +61,7 @@ export function projectContent(contentType: unknown, content: unknown): Projecti
   const formResponse = parsed ? formResponseOf(content) : null;
   const preview = previewOf(content);
   const quote = parsed ? quoteOfContent(content) : null;
+  const keyLines = parsed ? shownKeyLines(text, content) : [];
   return {
     kind: "message",
     text,
@@ -68,6 +72,7 @@ export function projectContent(contentType: unknown, content: unknown): Projecti
     ...(formResponse ? { formResponse } : {}),
     ...(preview ? { preview } : {}),
     ...(quote ? { quote } : {}),
+    ...(keyLines.length ? { keyLines } : {}),
   };
 }
 
@@ -107,7 +112,7 @@ export function safeLine(text: string): string {
 }
 
 /** The text form of a row's non-text parts, for the clients that draw rows as text. */
-export function rowMarks(row: MarkedRow): string[] {
+export function rowMarks(row: MarkedRow, apps: QuoteApps = {}): string[] {
   const clean = safeLine;
   const marks: string[] = [];
   if (row.via) marks.push(`[via app ${clean(row.via.appId)} (${clean(row.via.name)})]`);
@@ -134,6 +139,6 @@ export function rowMarks(row: MarkedRow): string[] {
       marks.push(`[form answer to ${id}: ${pairs.join("; ")}]`);
     }
   }
-  if (row.quote) marks.push(safeLine(quoteMark(row.quote)));
+  if (row.quote) marks.push(safeLine(quoteMark(row.quote, apps)));
   return marks;
 }

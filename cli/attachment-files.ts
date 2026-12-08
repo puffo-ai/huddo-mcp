@@ -31,7 +31,9 @@ const MIME: Record<string, string> = {
 };
 
 /** Uploads the file at `path`: in one piece up to 32 MB (then read back to check it), streamed from disk above. */
+// @story cli.send.upload-file
 export async function uploadFileArg(crypto: CryptoOps, http: PuffoHttpClient, path: string): Promise<AttachmentReference> {
+  // @story-line cli.send.file-refused
   if (!existsSync(path)) throw new UserError(`file not found: ${path}`);
   const size = statSync(path).size;
   if (size > MAX_LARGE_ATTACHMENT_BYTES) throw new UserError(`${basename(path)} is larger than ${MAX_LARGE_ATTACHMENT_BYTES / 1024 / 1024} MB`);

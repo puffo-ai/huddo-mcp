@@ -1,3 +1,6 @@
+import { CoreRequestError } from "../../../http/types";
+import { browserUnsupported } from "./browser-support";
+
 export const CORE_CHANNEL = "huddo-core-runtime";
 export const CORE_LOCK = "huddo-core-runtime-leader";
 
@@ -21,12 +24,15 @@ export type CallOutcome =
   | Readonly<{ status: "done"; envelope: string }>
   | Readonly<{ status: "unknown"; reason: UnknownReason }>;
 
-export type UnknownReason = "leader_changed" | "timed_out" | "closed";
+/** The call never reached a runtime, so it did not run: `no_runtime` none can start here, `not_started` none answered in time. */
+export type UnknownReason = "leader_changed" | "timed_out" | "closed" | "no_runtime" | "not_started";
 
 const UNKNOWN_WHY: Record<UnknownReason, string> = {
   leader_changed: "after a leader change",
   timed_out: "after the call timed out",
   closed: "after the runtime closed",
+  no_runtime: "because no runtime could start",
+  not_started: "because no runtime answered in time",
 };
 
 /** A call whose result never came back; the reason says whether repeating it can help. */
@@ -42,6 +48,9 @@ export class UnknownOutcomeError extends Error {
 }
 
 export function unknownOutcome(what: string, outcome: Readonly<{ reason: UnknownReason }>): Error {
+  if (outcome.reason === "no_runtime") return browserUnsupported(what);
+  // Nothing ran, so this reads as the connection: the runtime's wasm may still be on its way.
+  if (outcome.reason === "not_started") return new CoreRequestError("network_unavailable", `${what}: no runtime answered in time`);
   return new UnknownOutcomeError(what, outcome.reason);
 }
 

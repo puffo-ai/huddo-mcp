@@ -108,6 +108,12 @@ export type SynthesisPlan = {
     | { kind: "space"; spaceId: string };
 };
 
+// Core leaves a room by signing its own removal, so a self-removal reads "left".
+function removalAction(removedSlug: string, signerSlug: string | undefined): Pick<SynthesisPlan, "action" | "kickerSlug"> {
+  if (signerSlug === removedSlug) return { action: "left" };
+  return { action: "removed", kickerSlug: signerSlug };
+}
+
 export function chooseMembershipSynthesis(
   evt: { kind?: string; signer_slug?: string; event_id?: string },
   payload: Record<string, unknown>,
@@ -157,9 +163,8 @@ export function chooseMembershipSynthesis(
     const spaceId = (payload.space_id as string | undefined) ?? null;
     return {
       ...common,
-      action: "removed",
+      ...removalAction(actorSlug, evt.signer_slug),
       actorSlug,
-      kickerSlug: evt.signer_slug ?? undefined,
       target: { kind: "channel", channelId, spaceId },
     };
   }
@@ -196,9 +201,8 @@ export function chooseMembershipSynthesis(
     if (!spaceId) return null;
     return {
       ...common,
-      action: "removed",
+      ...removalAction(actorSlug, evt.signer_slug),
       actorSlug,
-      kickerSlug: evt.signer_slug ?? undefined,
       target: { kind: "space", spaceId },
     };
   }

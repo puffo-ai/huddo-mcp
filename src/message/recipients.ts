@@ -123,6 +123,7 @@ export async function fetchSenderEventChain(
   };
 }
 
+// @story cli.whisper.devices
 export async function fetchRecipientDevices(
   http: PuffoHttpClient,
   crypto: CryptoOps,

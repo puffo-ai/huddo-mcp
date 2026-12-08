@@ -24,7 +24,7 @@ export type HostHandover = Readonly<{
 }>;
 
 export type HostDeps = Readonly<{
-  locks: { request(name: string, callback: () => Promise<void>): Promise<void> };
+  locks: { request(name: string, callback: () => Promise<void>): Promise<void> } | undefined;
   loadRuntime(configJson: string): Promise<RuntimeHandle>;
   /** The runtime config; defaults to the web profile. */
   profile?(config: HostConfig): string;
@@ -59,6 +59,11 @@ export function webProfile(config: HostConfig): string {
 export function runCoreHost(config: HostConfig, deps: HostDeps): Promise<void> {
   const handover = deps.handover;
   const fail = (error: unknown) => deps.report({ type: "failed", error: error instanceof Error ? error.message : String(error) });
+  // Some in-app browsers have no Web Locks: without the lock no tab can lead, so say so instead of throwing.
+  if (typeof deps.locks?.request !== "function") {
+    fail("Web Locks are not available");
+    return Promise.resolve();
+  }
   return deps.locks.request(CORE_LOCK, async () => {
     let runtime: RuntimeHandle;
     try {

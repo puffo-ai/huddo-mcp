@@ -102,7 +102,10 @@ export async function channelHistory(channelId: string, limit = 50, before?: num
   if (!rows) return [];
   const oldest = rows.length === limit ? rows[0]!.sent_at : -Infinity;
   const newest = before ?? Infinity;
-  const membership = (await core.membershipRows?.(channelId).catch(() => [])) ?? [];
+  const membership = (await core.membershipRows?.(channelId).catch((error: unknown) => {
+    console.warn("Could not build membership rows; showing messages without them", error);
+    return [];
+  })) ?? [];
   const ids = new Set(rows.map((message) => message.envelope_id));
   const notices = membership.filter((message) => message.sent_at >= oldest && message.sent_at < newest && !ids.has(message.envelope_id));
   return [...rows, ...notices].sort(byTime);

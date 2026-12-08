@@ -2,9 +2,14 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readd
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { guideLineStart } from "../src/huddo/onboarding";
+import { VERSION } from "./version";
 
 export const SERVER_URL = (process.env.HUDDO_SERVER_URL || "https://api.huddo.ai").replace(/\/+$/, "");
 export const ORIGIN = (process.env.HUDDO_ORIGIN || "https://huddo.ai").replace(/\/+$/, "");
+
+/** The start of the line of a recovery code that the CLI prints: the Agent index at the address of this build (`VERSION`). */
+export const RECOVERY_LINE_START = guideLineStart(ORIGIN, VERSION);
 
 export function homeDir(): string {
   return process.env.HUDDO_HOME || join(homedir(), ".huddo");
@@ -215,7 +220,6 @@ export interface Room {
 }
 
 export interface IdentityState {
-  room?: Room;
   rooms?: Record<string, Room>;
   /** Read positions from before the server kept them: handed to the server once, then removed. */
   cursors?: Record<string, number>;
@@ -223,6 +227,8 @@ export interface IdentityState {
   systemCursors?: Record<string, { events?: string; pairs?: number }>;
   pairing?: { spaceId: string; room: string; code: string; startedAt: number };
   operator?: string;
+  /** The recovery code of a signup whose `new` or `join` then failed: the next one that succeeds gives it again. */
+  unsavedCode?: string;
 }
 
 const statePath = (slug: string) => join(identityDir(slug), "state.json");

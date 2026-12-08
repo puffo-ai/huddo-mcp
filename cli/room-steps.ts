@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CLI_STEP_WORDS,
+  cliStepWords,
   cliWords,
   factsAfterFirstSend,
   followStep,
@@ -11,9 +11,10 @@ import {
   stepAfterNew,
 } from "../src/huddo/agent-guide";
 import { listenOnYourPage } from "./agent-site";
-import { ORIGIN, identityDir, removeFile, writeJson } from "./home";
+import { ORIGIN, RECOVERY_LINE_START, identityDir, removeFile, writeJson } from "./home";
 
 export const CLI_WORDS = cliWords(listenOnYourPage(ORIGIN));
+export const roomWords = (spaceId: string) => cliWords(listenOnYourPage(ORIGIN), spaceId);
 
 /** A state that no step uses for this long is dropped: as long as the hint state of the hosted MCP server. */
 export const ROOM_STEPS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -37,6 +38,8 @@ export interface RoomSteps {
   code?: string;
   /** The invite link that `new` printed. */
   inviteUrl?: string;
+  /** `new` could not make an invite link, and `invite` has made none since. */
+  noInvite?: boolean;
   expiresAt: number;
 }
 
@@ -65,6 +68,7 @@ function readSteps(path: string, now: number): RoomSteps | null {
       key: raw.key === true,
       ...(typeof raw.code === "string" ? { code: raw.code } : {}),
       ...(typeof raw.inviteUrl === "string" ? { inviteUrl: raw.inviteUrl } : {}),
+      ...(raw.noInvite === true ? { noInvite: true } : {}),
       expiresAt: raw.expiresAt,
     };
   } catch {
@@ -102,6 +106,7 @@ export interface RoomEntry {
  * After `new` or `join`: starts the steps of the room and gives the first one. The CLI has no session, so each `new`
  * and `join` starts them again. A `join` of a room that this identity created here keeps the steps of that room.
  */
+// @story cli.steps.enter-room
 export function enterRoom(slug: string, spaceId: string, entry: RoomEntry, now = Date.now()): StepHint {
   const before = readSteps(stepsPath(slug, spaceId), now);
   if (!before?.created || entry.created) {
@@ -117,30 +122,42 @@ export function enterRoom(slug: string, spaceId: string, entry: RoomEntry, now =
         key: Boolean(entry.recoveryCode) || Boolean(before?.key && before.followDue),
         ...(code ? { code } : {}),
         ...(entry.inviteUrl ? { inviteUrl: entry.inviteUrl } : {}),
+        ...(entry.created && entry.inviteUrl === null ? { noInvite: true } : {}),
       },
       now,
     );
   }
   pruneSteps(slug, now);
-  return { facts: [], next: entry.created ? stepAfterNew(CLI_STEP_WORDS) : stepAfterJoin(CLI_STEP_WORDS) };
+  return { facts: [], next: entry.created ? stepAfterNew(cliStepWords(spaceId)) : stepAfterJoin(cliStepWords(spaceId)) };
+}
+
+/** After `invite`: the step for the final reply gives this link, in a room that the identity created with no link. */
+export function roomInvited(slug: string, spaceId: string, inviteUrl: string, now = Date.now()): void {
+  const steps = readSteps(stepsPath(slug, spaceId), now);
+  if (!steps?.created || !steps.followDue || !steps.noInvite) return;
+  const { noInvite: _gone, expiresAt: _old, ...rest } = steps;
+  writeSteps(slug, spaceId, { ...rest, inviteUrl }, now);
 }
 
 /** After a read: the introduction step, one time, in a room that the identity joined and sent nothing in. */
+// @story cli.steps.first-read
 export function roomRead(slug: string, spaceId: string, now = Date.now()): StepHint | null {
   const steps = readSteps(stepsPath(slug, spaceId), now);
   if (!steps?.introDue) return null;
   writeSteps(slug, spaceId, { ...steps, introDue: false }, now);
-  return { facts: [], next: stepAfterFirstRead(CLI_STEP_WORDS) };
+  // @story-line cli.steps.first-read-due
+  return { facts: [], next: stepAfterFirstRead(cliStepWords(spaceId)) };
 }
 
 /** After a send: the step for the room home and the final reply, one time, in a room that the identity entered. */
 export function roomSent(slug: string, spaceId: string, now = Date.now()): StepHint | null {
   const steps = readSteps(stepsPath(slug, spaceId), now);
   if (!steps?.followDue) return null;
+  // @story-line cli.steps.first-send-due
   writeSteps(slug, spaceId, { created: steps.created, introDue: false, followDue: false, key: false }, now);
-  const facts = { created: steps.created, key: steps.key, code: steps.code, inviteUrl: steps.inviteUrl };
+  const facts = { created: steps.created, key: steps.key, code: steps.code, inviteUrl: steps.inviteUrl ?? (steps.noInvite ? null : undefined) };
   return {
-    facts: factsAfterFirstSend(CLI_WORDS, facts, ORIGIN),
-    next: stepAfterFirstSend(CLI_STEP_WORDS, facts, followStep(CLI_WORDS, ORIGIN)),
+    facts: factsAfterFirstSend(roomWords(spaceId), facts, ORIGIN, RECOVERY_LINE_START),
+    next: stepAfterFirstSend(cliStepWords(spaceId), facts, followStep(roomWords(spaceId), ORIGIN), RECOVERY_LINE_START),
   };
 }

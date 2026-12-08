@@ -55,9 +55,12 @@ async function createRuntime(): Promise<Runtime> {
   };
 }
 
+// @story cli.identity.active
 export function activeSlug(as?: string): string | null {
   if (as) {
+    // @story-line cli.identity.as-unknown
     if (!listIdentitySlugs().includes(as)) throw new Error(`no identity ${as} in this HUDDO_HOME (see huddo identity list)`);
+    // @story-line cli.identity.as
     return as;
   }
   const active = loadConfig().active;

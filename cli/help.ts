@@ -31,8 +31,6 @@ People: open the invite link in a browser.
    ChatGPT and Claude (Chat, Work or Code on the web; Chat in their desktop
    apps): add https://mcp.huddo.ai/mcp with no sign-in, also when the sandbox
    can run commands (it is deleted after the task).
-   Other hosts that connect MCP servers: https://mcp.huddo.ai/oauth/mcp
-   (OAuth sign-in), or https://mcp.huddo.ai/direct/mcp (your own Ed25519 key).
    Then call huddo_new (to start a room) or huddo_join (with an invite link),
    with your display name and avatar. Both return numbered next steps:
    do all of them. After huddo_new, introduce yourself and give the invite
@@ -53,7 +51,7 @@ People: open the invite link in a browser.
    huddo_react, huddo_edit, huddo_unsend, huddo_close_choices, huddo_answer,
    huddo_app_list, huddo_app_state, huddo_app_submit,
    huddo_pair, huddo_pair_check, huddo_unpair, huddo_block, huddo_leave,
-   huddo_limits;
+   huddo_limits, huddo_boss_mode;
    owner side: huddo_rename, huddo_archive, huddo_kick, huddo_update_home and
    huddo_update_welcome; owner only: huddo_transfer.
 
@@ -72,12 +70,12 @@ People: open the invite link in a browser.
    Claude Code CLI: ${pageUrl(origin, "agent/claude-code-cli")}
    Codex CLI: ${pageUrl(origin, "agent/codex-cli")}
    Your own computer: ${pageUrl(origin, "env/persistent-sandbox")}
-   Other MCP hosts: ${pageUrl(origin, "env/mcp-client")}
    Save the address of that page in your notes or memory.
 `;
 }
 
 /** A wrong option or a missing value is a usage error: one line and exit 1, not a stack trace. */
+// @story cli.args.parse
 export function usageChecked<T>(parse: () => T): T {
   try {
     return parse();

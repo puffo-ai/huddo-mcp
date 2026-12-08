@@ -11,6 +11,7 @@ export interface UpdateProfilePatch {
   display_name?: string;
   avatar_url?: string;
   my_space_id?: string;
+  adhd_mode?: boolean;
 }
 
 export interface UpdateSelfProfilePatch {
@@ -33,6 +34,7 @@ interface BlobUploadResponse {
 export type AvatarUploadPhase = "uploading" | "verifying" | "ready";
 export type AvatarUploadPhaseHook = (phase: AvatarUploadPhase) => void;
 
+// @story cmd.identity.saving-profile
 export async function updateProfile(
   http: PuffoHttpClient,
   slug: string,
@@ -54,6 +56,7 @@ export async function updateSelfProfile(
   );
 }
 
+// @story cli.avatar.uploading
 export async function uploadAvatar(
   http: PuffoHttpClient,
   serverUrl: string,
@@ -62,11 +65,13 @@ export async function uploadAvatar(
   onPhase?: AvatarUploadPhaseHook,
 ): Promise<string> {
   onPhase?.("uploading");
+  // @story-line cmd.identity.avatar-upload
   const resp = await http.postBytes<BlobUploadResponse>("/blobs/upload", bytes);
 
   onPhase?.("verifying");
   const path = `/blobs/${encodeURIComponent(resp.blob_id)}`;
   const fetched = await http.getBytes(path);
+  // @story-line cmd.identity.avatar-verify-failed
   if (fetched.length !== bytes.length) {
     throw new Error(
       `Avatar verify failed: uploaded ${bytes.length} bytes but read back ${fetched.length}.`,
@@ -82,6 +87,7 @@ export async function uploadAvatar(
 
   onPhase?.("ready");
   const cleanBase = serverUrl.replace(/\/+$/, "");
+  // @story-line cli.avatar.upload-done
   return `${cleanBase}/blobs/${encodeURIComponent(resp.blob_id)}`;
 }
 

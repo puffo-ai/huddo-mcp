@@ -33,6 +33,8 @@ const defaultTiming: ForwarderTiming = {
 export class CoreForwarder {
   private readonly pending = new Map<string, Pending>();
   private epoch: string | null = null;
+  // Set by failUnsent until a leader answers: a new call fails at once instead of waiting for a runtime.
+  private noRuntime = false;
   private readonly stop: () => void;
 
   constructor(
@@ -56,6 +58,7 @@ export class CoreForwarder {
       const call: Pending = { kind, payload, posted: false, acceptedEpoch: null, timer, grace: null, resolve };
       this.pending.set(id, call);
       if (this.epoch !== null) this.post(id, call);
+      else if (this.noRuntime) this.settle(id, { status: "unknown", reason: "no_runtime" });
     });
   }
 
@@ -67,6 +70,15 @@ export class CoreForwarder {
   dispose(): void {
     this.stop();
     for (const id of [...this.pending.keys()]) this.settle(id, { status: "unknown", reason: "closed" });
+  }
+
+  /**
+   * Settles the calls no leader has taken, which never ran. `no_runtime`: none can start here, so new calls fail too
+   * until a leader answers. A call a leader took keeps waiting, since it may have run.
+   */
+  failUnsent(reason: "no_runtime" | "not_started"): void {
+    if (reason === "no_runtime") this.noRuntime = true;
+    for (const [id, call] of [...this.pending]) if (!call.posted) this.settle(id, { status: "unknown", reason });
   }
 
   private post(id: string, call: Pending): void {
@@ -113,6 +125,7 @@ export class CoreForwarder {
   private leaderChanged(epoch: string, build?: Build): void {
     if (epoch === this.epoch) return;
     this.epoch = epoch;
+    this.noRuntime = false;
     for (const [id, call] of this.pending) {
       if (!call.posted || (call.kind === "query" && call.acceptedEpoch !== epoch)) {
         this.post(id, call);

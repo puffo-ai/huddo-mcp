@@ -47,7 +47,10 @@ function recordIdentityDeletion(reason: IdentityDeletionReason): void {
 }
 
 import { SUBKEY_ROTATION_MARGIN_MS } from "../../constants/subkey";
-import { openIdb, idbRequest, idbTxDone, IDB_REQUEST_TIMEOUT_MS } from "../../utils/idb-open";
+import { openIdb, idbRequest, idbTxDone } from "../../utils/idb-open";
+import { requestPersistence } from "../../utils/storage-health";
+
+export const KEYSTORE_OPEN_RETRIES = 6;
 
 interface EncryptedBlob {
   iv: Uint8Array;
@@ -82,7 +85,7 @@ export class BrowserKeyStore {
   async open(): Promise<void> {
     this.db = await this.openDB();
     this.wrappingKey = await this.ensureWrappingKey();
-    await this.requestPersistence();
+    await requestPersistence();
   }
 
   async close(): Promise<void> {
@@ -281,7 +284,9 @@ export class BrowserKeyStore {
   }
 
   private openDB(): Promise<IDBDatabase> {
+    // @story-line web.boot.keystore-open
     return openIdb(DB_NAME, DB_VERSION, {
+      retries: KEYSTORE_OPEN_RETRIES,
       onUpgradeNeeded: (db) => {
         if (!db.objectStoreNames.contains(IDENTITY_STORE)) {
           db.createObjectStore(IDENTITY_STORE, { keyPath: "slug" });
@@ -342,18 +347,6 @@ export class BrowserKeyStore {
       )
     );
     return new Uint8Array(decrypted);
-  }
-
-  private async requestPersistence(): Promise<void> {
-    try {
-      if (navigator?.storage?.persist) {
-        await Promise.race([
-          navigator.storage.persist(),
-          new Promise((r) => setTimeout(r, IDB_REQUEST_TIMEOUT_MS)),
-        ]);
-      }
-    } catch {
-    }
   }
 }
 

@@ -137,6 +137,7 @@ export async function downloadAndDecryptAttachment(
       throw err;
     }
   }
+  // @story-line cli.download.blob-missing
   if (ciphertext === null) {
     throw lastErr ?? new Error(`blob ${meta.blob_id} not found`);
   }

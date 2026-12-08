@@ -103,6 +103,7 @@ const pendingRemovals: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
   },
 };
 
+// @story cli.core.failed
 function report(event: BridgeEvent, fail: (error: string) => void): void {
   if (event.type === "failed") {
     log(`core: ${event.error}`);
@@ -118,6 +119,7 @@ let attached: { slug: string; session: Promise<CoreSession>; stop(): void } | nu
  * Runs the account in core: imports the identity the first time, then core signs every request it can and owns
  * sends, space events, whispers and read state, as in the web app.
  */
+// @story cli.core.open
 export function attachCore(rt: Runtime, slug: string, serverUrl = SERVER_URL): Promise<CoreSession> {
   if (attached?.slug === slug) return attached.session;
   attached?.stop();
@@ -138,6 +140,7 @@ export function attachCore(rt: Runtime, slug: string, serverUrl = SERVER_URL): P
     report: (event) => report(event, fail),
     watchWake: () => () => undefined,
   });
+  // @story cli.core.ready
   const ready = new Promise<CoreSession>((resolveSession, reject) => {
     const timer = setTimeout(() => reject(new Error(`core did not open ${slug} in time`)), SESSION_TIMEOUT_MS);
     const check = () => {
@@ -179,6 +182,7 @@ async function migrateLegacyHistory(slug: string): Promise<void> {
 const CORE_FREE_COMMANDS = new Set(["changelog", "connect", "guide"]);
 
 /** Runs the command's identity in core first, unless the command needs no account. */
+// @story cli.core.attach-command
 export async function attachForCommand(rt: Runtime, command: string, as?: string): Promise<void> {
   const slug = activeSlug(as);
   if (slug && !CORE_FREE_COMMANDS.has(command)) await attachCore(rt, slug);

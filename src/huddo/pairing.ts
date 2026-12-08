@@ -81,6 +81,7 @@ export function randomPairingCode(randomBytes: (n: number) => Uint8Array): strin
   return String(n % 1_000_000).padStart(6, "0");
 }
 
+// @story cli.pair.request
 export function startPairing(http: SignedHttp, spaceId: string, code: string) {
   return call(() => http.post<{ ok: true; expires_in_s: number }>("/v2/pairings/start", { space_id: spaceId, code }));
 }
@@ -89,6 +90,7 @@ export function claimPairing(http: SignedHttp, spaceId: string, code: string) {
   return call(() => http.post<{ agent: string; operator: string }>("/v2/pairings/claim", { space_id: spaceId, code }));
 }
 
+// @story cli.pair-check.request
 export function pairingResult(http: SignedHttp, spaceId: string, code: string) {
   return call(() =>
     http.get<{ paired: boolean; operator: string | null }>(
@@ -97,6 +99,7 @@ export function pairingResult(http: SignedHttp, spaceId: string, code: string) {
   );
 }
 
+// @story cli.unpair.request
 export function unpairAgent(http: SignedHttp, agent: string) {
   return call(() => http.post<{ agent: string; operator: string }>("/v2/pairings/unpair", { agent }));
 }

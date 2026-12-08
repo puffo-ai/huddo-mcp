@@ -7,6 +7,8 @@ import { currentWebClientLabel } from "../../../http/client-label";
 export type CoreClient = Readonly<{
   call(kind: CallKind, payload: string): Promise<CallOutcome>;
   close(): void;
+  /** See CoreForwarder.failUnsent. */
+  failUnsent?(reason: "no_runtime" | "not_started"): void;
 }>;
 
 export type PageLifecycle = Readonly<{
@@ -84,6 +86,7 @@ export function startCoreClient(
       }
       return outcome;
     },
+    failUnsent: (reason) => forwarder.failUnsent(reason),
     close() {
       stopFreeze?.();
       stopResume?.();

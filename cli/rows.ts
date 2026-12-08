@@ -10,7 +10,7 @@ import type { WhisperBody, WhisperContent } from "../src/huddo/whisper";
 import type { Choice, ChoiceOption } from "../src/huddo/choices";
 import type { FormField, FormResponse } from "../src/huddo/forms";
 import { neutralizeTags, oneLine, projectContent, rowMarks } from "../src/huddo/projection";
-import type { MessageQuote } from "../src/huddo/message-quotes";
+import type { MessageQuote, QuoteApps } from "../src/huddo/message-quotes";
 import { formatBytes } from "../src/huddo/format-bytes";
 
 export { isPeer, operatorTag } from "../src/huddo/pairing";
@@ -45,6 +45,8 @@ export interface Row {
   form?: FormField[];
   formResponse?: FormResponse;
   quote?: MessageQuote;
+  /** Key lines the sender marked, checked against the text; also those of a whisper its reader opened. */
+  keyLines?: string[];
   closes?: string;
   reaction?: { emoji: string; target: string; add: boolean };
   new?: boolean;
@@ -119,6 +121,7 @@ function rowFromPayload(seq: number, id: string, payload: RowPayload, channelId:
       text: opened?.text ?? "",
       attachments: opened?.attachments ?? [],
       ...(opened?.quote ? { quote: opened.quote } : {}),
+      ...(opened?.key_lines ? { keyLines: opened.key_lines } : {}),
       whisper: { to: sealed.to, readable: opened !== null },
       ...(revises ? { revision: { kind: "edit" as const, target: revises } } : {}),
     };
@@ -173,6 +176,7 @@ export function formatRow(
   prefix = "",
   tag = "",
   parents: Record<string, Row> = {},
+  apps: QuoteApps = {},
 ): string {
   const who = (slug: string) => neutralizeTags(names[slug] ? `${slug} (${names[slug]})` : slug);
   const sender = `${who(row.sender)}${tag ? ` ${tag}` : ""}`;
@@ -183,7 +187,7 @@ export function formatRow(
   const parts = row.whisper ? [`[whisper to ${who(row.whisper.to)}]`, mark, row.whisper.readable ? flat : ""] : [mark, flat];
   if (row.unsent) parts.push("[unsent]");
   else if (row.edited) parts.push("[edited]");
-  parts.push(...rowMarks(row.replyTo ? { ...row, quote: undefined } : row));
+  parts.push(...rowMarks(row.replyTo ? { ...row, quote: undefined } : row, apps));
   if (row.reactions?.length) {
     parts.push(`[reactions: ${row.reactions.map((r) => `${neutralizeTags(r.emoji)} ${r.by.length}`).join(", ")}]`);
   }

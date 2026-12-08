@@ -35,50 +35,64 @@ export function installedViaPackageManager(scriptPath: string): boolean {
   return /[\\/](_npx|node_modules)[\\/]/.test(scriptPath);
 }
 
+// @story cli.update.manifest
 async function fetchManifest(): Promise<ReleaseManifest> {
   const res = await fetch(`${ORIGIN}/cli/version.json`);
+  // @story-line cli.update.unreadable
   if (!res.ok) throw new UpdateError(`could not read ${ORIGIN}/cli/version.json (HTTP ${res.status})`);
   let manifest: Partial<ReleaseManifest>;
   try {
     manifest = (await res.json()) as Partial<ReleaseManifest>;
   } catch {
+    // @story-line cli.update.not-manifest
     throw new UpdateError(`${ORIGIN} has no signed CLI release (${ORIGIN}/cli/version.json is not a release manifest)`);
   }
   if (!manifest.version || !manifest.sha256 || !manifest.signature) {
+    // @story-line cli.update.unsigned
     throw new UpdateError("the published release is not signed; refusing to update");
   }
   return manifest as ReleaseManifest;
 }
 
+// @story cli.update.run
 export async function update(opts: { check?: boolean; scriptPath?: string } = {}) {
   const manifest = await fetchManifest();
+  // @story-line cli.update.current
   if (!isNewer(manifest.version, VERSION)) {
     return { json: { current: VERSION, latest: manifest.version, updated: false }, text: `huddo ${VERSION} is up to date` };
   }
+  // @story-line cli.update.check
   if (opts.check) {
     return {
       json: { current: VERSION, latest: manifest.version, updated: false },
       text: `update available: ${VERSION} -> ${manifest.version} (run: huddo update)`,
     };
   }
+  // @story-line cli.update.newer
   const script = realpathSync(opts.scriptPath ?? process.argv[1]);
+  // @story-line cli.update.npm
   if (installedViaPackageManager(script)) {
     return {
       json: { current: VERSION, latest: manifest.version, updated: false },
       text: `update available: ${VERSION} -> ${manifest.version}. This copy was installed by npm/npx; run it as \`npx -y huddoai@latest\`.`,
     };
   }
+  // @story-line cli.update.download
   const res = await fetch(`${ORIGIN}/cli/huddo.mjs`);
+  // @story-line cli.update.download-failed
   if (!res.ok) throw new UpdateError(`download failed (HTTP ${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (!verifyRelease(bytes, manifest)) {
+    // @story-line cli.update.tampered
     throw new UpdateError("the downloaded file does not match the signed release; not installing it");
   }
   const staged = `${script}.new`;
   writeFileSync(staged, bytes);
+  // @story-line cli.update.installed
   renameSync(staged, script);
   return {
     json: { previous: VERSION, current: manifest.version, updated: true, path: script },
+    // @story-line cli.update.result
     text: `updated huddo ${VERSION} -> ${manifest.version} (${script}). The background daemon picks it up on the next command.`,
   };
 }

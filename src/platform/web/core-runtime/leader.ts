@@ -105,6 +105,8 @@ export class CoreLeader {
   private draining = false;
   private inFlight = 0;
   private yieldedTicks = 0;
+  // Sign-up and migrate wait on IndexedDB; a poll's sync request would block the Worker under them for seconds.
+  private holdingSync = 0;
   private readonly waiting: Array<() => void> = [];
 
   constructor(
@@ -125,7 +127,9 @@ export class CoreLeader {
 
   /** Background sync waits while tab calls are queued: those run first, sync resumes on the next tick. */
   tick(): void {
-    if (!this.queued.length || this.yieldedTicks >= MAX_YIELDED_TICKS) {
+    if (this.holdingSync) {
+      this.yieldedTicks = 0;
+    } else if (!this.queued.length || this.yieldedTicks >= MAX_YIELDED_TICKS) {
       this.yieldedTicks = 0;
       this.runtime.poll();
     } else {
@@ -193,9 +197,13 @@ export class CoreLeader {
   }
 
   private dispatch({ id, kind, payload, network }: QueuedCall): void {
-    if (kind === "migrate") void this.migrate(payload).then((envelope) => this.answer(id, envelope));
-    else if (kind === "signup") void this.signup(payload).then((envelope) => this.answer(id, envelope));
-    else if (network?.name === "signed_request") void this.signedRequest(network).then((envelope) => this.answer(id, envelope));
+    if (kind === "migrate" || kind === "signup") {
+      this.holdingSync += 1;
+      void (kind === "migrate" ? this.migrate(payload) : this.signup(payload)).then((envelope) => {
+        this.holdingSync -= 1;
+        this.answer(id, envelope);
+      });
+    } else if (network?.name === "signed_request") void this.signedRequest(network).then((envelope) => this.answer(id, envelope));
     else if (network && FETCHES[network.name]) void this.fetchOne(network, FETCHES[network.name]!).then((envelope) => this.answer(id, envelope));
     else if (network) void this.backfill(network).then((envelope) => this.answer(id, envelope));
     else this.answer(id, this.run(kind, payload));

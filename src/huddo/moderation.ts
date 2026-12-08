@@ -63,17 +63,38 @@ export type SendLimitError =
   | { kind: "slow_mode"; retryAfterMs: number; message: string }
   | { kind: "too_long"; message: string };
 
-export function sendLimitError(err: unknown): SendLimitError | null {
+/** A direct request gives the body as JSON. Core gives it inside its error text with the quotes escaped, and cuts it at 160 characters. */
+function refusalBody(err: unknown): { error?: string; message?: string; retry_after_ms?: number; cut?: boolean } | null {
   const raw = (err as { body?: unknown })?.body;
   const text = typeof raw === "string" ? raw : err instanceof Error ? err.message : String(err);
-  const json = /\{[\s\S]*\}/.exec(text)?.[0];
-  if (!json) return null;
-  let body: { error?: string; message?: string; retry_after_ms?: number };
-  try {
-    body = JSON.parse(json) as typeof body;
-  } catch {
-    return null;
+  for (const candidate of [text, text.replace(/\\"/g, '"')]) {
+    const json = /\{[\s\S]*\}/.exec(candidate)?.[0];
+    if (json) {
+      try {
+        return JSON.parse(json) as { error?: string; message?: string; retry_after_ms?: number };
+      } catch {}
+    }
+    const error = /"error"\s*:\s*"([A-Z_]+)"/.exec(candidate)?.[1];
+    if (error) {
+      const wait = /"retry_after_ms"\s*:\s*(\d+)/.exec(candidate)?.[1];
+      const message = /"message"\s*:\s*"([^"]*)/.exec(candidate)?.[1];
+      return { error, message, retry_after_ms: wait ? Number(wait) : undefined, cut: true };
+    }
   }
+  return null;
+}
+
+/** What the server said when it refused a request: the `message` of its body, or null when the error has none. */
+// @story cli.send.refusal
+export function refusalSentence(err: unknown): string | null {
+  return refusalBody(err)?.message?.trim() || null;
+}
+
+export function sendLimitError(err: unknown): SendLimitError | null {
+  const body = refusalBody(err);
+  if (!body) return null;
+  // A body that core cut can lose the wait. With no wait, slow mode is a plain 429 for the caller.
+  if (body.error === "SLOW_MODE" && body.cut && body.retry_after_ms === undefined) return null;
   if (body.error === "SLOW_MODE") {
     const retryAfterMs = body.retry_after_ms ?? 1000;
     return { kind: "slow_mode", retryAfterMs, message: `Slow mode is on: you can send again in ${Math.max(1, Math.ceil(retryAfterMs / 1000))}s.` };

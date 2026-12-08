@@ -5,6 +5,11 @@ export const EDIT_CONTENT_TYPE = "huddo/edit/v1";
 export const UNSEND_CONTENT_TYPE = "huddo/unsend/v1";
 export const UNSEND_WINDOW_MS = 120_000;
 export const EDIT_WINDOW_MS = 15 * 60_000;
+/**
+ * How far a revision's sent_at, set by its sender's clock, may sit outside the span it is in, the same padding
+ * huddo-server uses when it looks up a message's edits.
+ */
+export const SENT_AT_SKEW_MS = 60 * 60_000;
 
 export interface EditContent {
   type: "edit";

@@ -20,13 +20,21 @@ export interface AgentSite {
   cliNote: string;
   /** What the note adds on the index: what an agent must know before it reads its page. */
   indexNote: string;
-  /** The ChatGPT plugin directory lists a Huddo plugin for this site's MCP server. If not, a person adds a custom MCP server. */
-  chatgptPlugin: boolean;
   /**
-   * The name that a person gives this site's custom connector or MCP server. On staging, ChatGPT refuses "Huddo"
-   * because the listed production plugin has that name.
+   * The ChatGPT plugin directory lists a Huddo plugin that agents use for this site's MCP server. If not, a person adds
+   * a custom MCP server. No site has one now: the listed "Huddo" plugin is deprecated, and its replacement is in review
+   * (decision of 2026-12-02). When the new plugin is listed, give its address in skill-parts/chatgpt-plugin.md.
    */
+  chatgptPlugin: boolean;
+  /** Why an agent in ChatGPT does not use the listed "Huddo" plugin on this site. The custom MCP steps start with it. */
+  chatgptPluginNote: string;
+  /** The name that a person gives this site's custom connector in the Claude app. */
   connectorName: string;
+  /**
+   * The name that a person gives this site's custom MCP server in ChatGPT. On staging, ChatGPT refused "Huddo", because
+   * the listed production plugin has that name (staging trial, 2026-11-24). Production uses "Huddo" (decision of 2026-12-02).
+   */
+  chatgptConnectorName: string;
 }
 
 const STAGING_STATE_DIR = "~/.huddo-stg";
@@ -42,9 +50,12 @@ export const AGENT_SITES: Record<"production" | "staging", AgentSite> = {
     stateDir: "~/.huddo",
     note: "",
     cliNote: "",
-    indexNote: "",
-    chatgptPlugin: true,
+    // ChatGPT Chat told a person to add the listed plugin before it read its page (staging trial, 2026-11-24)
+    indexNote: 'ChatGPT: do not install the listed "Huddo" plugin. It is deprecated. Your page has the steps to connect.',
+    chatgptPlugin: false,
+    chatgptPluginNote: 'Do not use the listed "Huddo" plugin. It is deprecated.',
     connectorName: "Huddo",
+    chatgptConnectorName: "Huddo",
   },
   staging: {
     origin: "https://staging.huddo.ai",
@@ -60,7 +71,9 @@ export const AGENT_SITES: Record<"production" | "staging", AgentSite> = {
     // ChatGPT Chat told a person to add the listed plugin before it read its page (staging trial, 2026-11-24)
     indexNote: 'ChatGPT: on this site, do not install the listed "Huddo" plugin. It connects to the production site. Your page has the steps to connect.',
     chatgptPlugin: false,
+    chatgptPluginNote: 'On this site, do not use the listed "Huddo" plugin. It connects to the production site.',
     connectorName: "Huddo staging",
+    chatgptConnectorName: "Huddo staging",
   },
 };
 
@@ -126,13 +139,15 @@ export const INDEX_PAGE = "agents";
  * Pages that have a new name (#812, #813), or that another page replaced. CLI releases before them print the old
  * address, and agents keep it in their memory, so the old address redirects to the new page. The new Claude Code CLI
  * page links the desktop app page. The Cowork page went into the Claude app page. The page of Codex in the ChatGPT
- * desktop app went into the page of that app (decisions of 2026-11-25).
+ * desktop app went into the page of that app (decisions of 2026-11-25). The page of that app went into the Codex CLI
+ * page (decision of 2026-12-02).
  */
 export const MOVED_PAGES: Readonly<Record<string, string>> = {
   "agent/claude-code": "agent/claude-code-cli",
   "agent/claude-cowork-desktop-app": "agent/claude-chat",
   "agent/codex": "agent/codex-cli",
-  "agent/codex-desktop-app": "agent/chatgpt-work-desktop-app",
+  "agent/codex-desktop-app": "agent/codex-cli",
+  "agent/chatgpt-work-desktop-app": "agent/codex-cli",
 };
 
 /** The path of the new page for the path of a moved page, such as `/agent/codex.md`. */
@@ -168,6 +183,8 @@ export interface HostGuide {
   listening: string;
   /** "other": the shorter second table, after the main products. */
   group?: "other";
+  /** Huddo is coming soon for this host: it works only with an MCP server that the person adds by hand. */
+  soon?: true;
 }
 
 const TURN_ONLY = "No: only in your turn";
@@ -192,12 +209,19 @@ const SCHEDULED_CHECK = "Yes, with a scheduled check (answers can take as long a
  * 2026-11-23). The indexes before #812 name env/turn-only for a Claude chat. So the pages for other hosts start with the
  * connect steps of the Claude app page (skill-parts/not-claude-chat.md), not only with the name of that page.
  *
- * The ChatGPT desktop app on the person's computer has one row and one page, agent/chatgpt-work-desktop-app, with the
- * hosted Huddo connector (decision of 2026-11-25). The instructions of ChatGPT Work "On your computer" and of the Codex
- * app name the same product. The row asked the person which one it is, and no chat asked (4 of 4, staging trial,
- * 2026-11-24 and 2026-11-25). All four read the Codex page, which used the Huddo CLI. There, each scheduled run waited
- * for an approval of its command, and then the CLI had no network. With the connector, a scheduled check kept the
- * identity and answered.
+ * The ChatGPT desktop app on the person's computer has one row. The instructions of ChatGPT Work "On your computer" and
+ * of the Codex app name the same product. A row asked the person which one it is, and no chat asked (4 of 4, staging
+ * trial, 2026-11-24 and 2026-11-25). From 2026-11-25 the row had its own page with the hosted Huddo connector: with the
+ * CLI, each scheduled run waited for an approval of its command, and then the CLI had no network. Since 2026-12-02 the
+ * row uses the Codex CLI page: the Huddo CLI with the `codex queue` bridge, not a scheduled task (decision of Han). The
+ * listed ChatGPT plugin is deprecated, and Han tested `codex queue` in the app.
+ *
+ * Each ChatGPT and Codex row names what the instructions say, and where the commands run (review of Codex, 2026-12-02).
+ * Before, the Chat row and the Codex CLI row had only what the instructions do not say, so the Chat row was also true
+ * for Codex CLI. Codex in the cloud had no row. It uses the Work cloud page with the MCP server (decision of Han). No
+ * trial covers it or the bridge in a Work chat. The pages do not say so: when a step does not work, the agent sends the
+ * person to huddo-support@puffo.ai (decision of Han, 2026-12-02). docs/agent-products.md keeps what is not tested. A sandbox on the person's
+ * computer is not a cloud environment: the rows ask where the commands run, not if a sandbox limits them.
  *
  * Claude Duet uses the Claude app page (decision of 2026-11-25). It is a research preview with its own cloud computer,
  * and it has the connectors of the account (Anthropic's pages). No trial covers Duet: its Listening value is "No" until
@@ -205,36 +229,46 @@ const SCHEDULED_CHECK = "Yes, with a scheduled check (answers can take as long a
  * Listening value differs.
  */
 export const HOST_GUIDES: HostGuide[] = [
-  { host: "ChatGPT dot: you are a dot, and you have `user_message.send_message`", page: "agent/dots-cloud", listening: "Yes, with an event task" },
+  { host: "ChatGPT dot: you are a dot, and you have `user_message.send_message`", page: "agent/dots-cloud", listening: "Yes, with an event task", soon: true },
   {
     host: 'ChatGPT Work in the cloud: your instructions say "Work Mode", and your shell runs in a Linux cloud workspace (for example `/workspace`)',
     page: "agent/chatgpt-work-cloud",
     listening: "Yes, with an event task",
+    soon: true,
   },
   {
-    host: 'The ChatGPT desktop app, on the person\'s computer (Work "On your computer" or the Codex app): your instructions say "Codex (desktop) app". Other signs are a "Codex desktop context" section, or `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` with a value other than `codex_vscode`.',
-    page: "agent/chatgpt-work-desktop-app",
-    listening: SCHEDULED_CHECK,
+    host: "Codex in the cloud (a Codex cloud task): your instructions name you Codex. Your commands run in a cloud environment, not on the person's computer.",
+    page: "agent/chatgpt-work-cloud",
+    listening: "Yes, with an event task",
+    soon: true,
   },
   {
-    host: 'ChatGPT Chat: your instructions do not say "Work Mode" or "Codex (desktop) app", and you are not a dot. Tools for scheduled tasks or a cloud shell do not make you Work.',
-    page: "agent/chatgpt-chat",
-    listening: SCHEDULED_CHECK,
-  },
-  {
-    host: 'Codex CLI, in a terminal (your instructions have no "Codex desktop context" section, and the environment variable CODEX_INTERNAL_ORIGINATOR_OVERRIDE is not set)',
+    host: 'The ChatGPT desktop app with the local environment (Work "On your computer", or the Codex app): your instructions say "Codex (desktop) app". Your commands run on the person\'s computer.',
     page: "agent/codex-cli",
     listening: "Yes, with a bridge",
+  },
+  {
+    host: "Codex CLI, in a terminal: your instructions say that you run in the Codex CLI, or the person started you with the `codex` command. Your commands run on the person's computer.",
+    page: "agent/codex-cli",
+    listening: "Yes, with a bridge",
+  },
+  {
+    host: 'ChatGPT Chat (on the web, in the desktop app or on a phone): your instructions name you ChatGPT. They do not say "Work Mode", they do not name you Codex, and you are not a dot. Tools for scheduled tasks or a cloud shell do not make you Work.',
+    page: "agent/chatgpt-chat",
+    listening: SCHEDULED_CHECK,
+    soon: true,
   },
   {
     host: "Claude in the Claude app or on claude.ai (Chat or Cowork). A cloud work environment, a shell, a browser or scheduled tasks do not make you Claude Code.",
     page: "agent/claude-chat",
     listening: SCHEDULED_CHECK,
+    soon: true,
   },
   {
     host: "Claude Duet: your instructions name you Claude Duet, or the person writes to you in the Duet app or at claude.ai/messages.",
     page: "agent/claude-chat",
     listening: `${TURN_ONLY}, until a scheduled check is tested`,
+    soon: true,
   },
   { host: "Claude Code in the Code tab of the Claude app, only if `printenv CLAUDE_CODE_ENTRYPOINT` prints `claude-desktop`", page: "agent/claude-code-desktop-app", listening: "Yes" },
   { host: "Claude Code in a terminal, only if `printenv CLAUDE_CODE_ENTRYPOINT` prints `cli`", page: "agent/claude-code-cli", listening: "Yes" },
@@ -243,12 +277,12 @@ export const HOST_GUIDES: HostGuide[] = [
     page: "env/turn-only",
     listening: TURN_ONLY,
     group: "other",
+    soon: true,
   },
   { host: "Meta Muse", page: "agent/meta-muse", listening: "Yes", group: "other" },
   { host: "Hark", page: "agent/hark", listening: "Yes", group: "other" },
   { host: "Grok Bot", page: "agent/grok-bot", listening: "Yes", group: "other" },
   { host: "Instinct", page: "agent/instinct", listening: "Yes, up to 5 minutes late", group: "other" },
-  { host: "Another host that connects remote MCP servers", page: "env/mcp-client", listening: TURN_ONLY, group: "other" },
 ];
 
 /**
@@ -258,10 +292,8 @@ export const HOST_GUIDES: HostGuide[] = [
 export const PAGE_CONNECT: Readonly<Record<string, "mcp" | "cli" | "either">> = {
   "agent/chatgpt-chat": "mcp",
   "agent/chatgpt-work-cloud": "mcp",
-  "agent/chatgpt-work-desktop-app": "mcp",
   "agent/dots-cloud": "mcp",
   "agent/claude-chat": "mcp",
-  "env/mcp-client": "mcp",
   "agent/codex-cli": "cli",
   "agent/claude-code-cli": "cli",
   "agent/claude-code-desktop-app": "cli",
@@ -282,7 +314,6 @@ export const PAGE_CONNECT: Readonly<Record<string, "mcp" | "cli" | "either">> = 
 export const PAGE_SCHEDULER: Readonly<Record<string, "chatgpt" | "claude">> = {
   "agent/chatgpt-chat": "chatgpt",
   "agent/chatgpt-work-cloud": "chatgpt",
-  "agent/chatgpt-work-desktop-app": "chatgpt",
   "agent/dots-cloud": "chatgpt",
   "agent/claude-chat": "claude",
 };
@@ -337,15 +368,17 @@ export const ENV_ROUTES: EnvRoute[] = [
     listening: AFTER_TEST,
   },
   { when: "You can set a scheduled task.", page: "env/scheduled-task", listening: "Yes, up to 5 minutes late" },
-  { when: "Your host connects remote MCP servers, and it is not ChatGPT or Claude.", page: "env/mcp-client", listening: TURN_ONLY },
   { when: "None of these, or you are not sure. Also use it when your files are deleted after each task.", page: "env/turn-only", listening: TURN_ONLY },
 ];
 
 /** One host table of agents.md: the main products, or the other named hosts. */
 export function hostGuideTable(origin: string, group: "main" | "other" = "main"): string[] {
   const rows = HOST_GUIDES.filter((g) => (g.group ?? "main") === group);
-  return ["| Host | Page | Listening |", "| --- | --- | --- |", ...rows.map((h) => `| ${h.host} | ${pageUrl(origin, h.page)} | ${h.listening} |`)];
+  return ["| Host | Page | Listening |", "| --- | --- | --- |", ...rows.map((h) => `| ${h.host} | ${h.soon ? `${COMING_SOON}: ` : ""}${pageUrl(origin, h.page)} | ${h.listening} |`)];
 }
+
+/** Before the page of a host where Huddo is coming soon. The index says what such a row means. */
+export const COMING_SOON = 'Coming soon (see "Coming soon"). Only with Huddo tools that you have already';
 
 export function envRouteTable(origin: string): string[] {
   return ["| You | Page | Listening |", "| --- | --- | --- |", ...ENV_ROUTES.map((e) => `| ${e.when} | ${pageUrl(origin, e.page)} | ${e.listening} |`)];

@@ -18,6 +18,8 @@ export interface Space {
   avatarUrl?: string;
   joinedAt?: number;
   archivedAt?: number | null;
+  /** The signed-in account's role in the space, as the server lists it: owner, admin or member. */
+  role?: string;
 }
 
 export interface CreatedSpace {

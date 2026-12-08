@@ -3,17 +3,14 @@ import { CHOICE_CLOSE_CONTENT_TYPE, closeContent, type OptionInput } from "../sr
 import { answerContent, richContent, type AnswerInput } from "./choice-params";
 export type { OptionInput } from "../src/huddo/choices";
 import { linkPreview } from "./link-preview";
-import { EARLIER_KEYS_WORK, OWNER_CONTEXT } from "../src/huddo/agent-guide";
-import { CLI_WORDS, enterRoom } from "./room-steps";
+import { OWNER_CONTEXT } from "../src/huddo/agent-guide";
+import { CLI_WORDS, enterRoom, roomInvited } from "./room-steps";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join as joinPath } from "node:path";
 import { HttpError } from "../src/http/types";
 import { signup } from "../src/identity/device/signup";
-import { decryptKeyBackup, exportKeyBackup } from "../src/identity/primitives/backup";
-import { registerNewDevice } from "../src/identity/device/register-device";
-import { BackupKeyError, keepKeyHintFor, backupStatus, createBackup, openBackup, removeBackup } from "./identity-backup";
-import { BackupImportError } from "../src/identity/primitives/backup";
+import { keepKeyHintFor } from "./identity-backup";
 import {
   createChannel,
   createSpace,
@@ -39,6 +36,7 @@ import {
 } from "../src/features/invitations/domain/capability";
 import { fetchRecipientDevices } from "../src/message/recipients";
 import { sealWhisper, WHISPER_CONTENT_TYPE } from "../src/huddo/whisper";
+import { checkKeyLines, droppedKeyLines, keyLinesRefusal, type KeyLineCheck } from "../src/huddo/key-lines";
 import { REACTION_CONTENT_TYPE, fetchReactionSnapshot, reactionChips, reactionContent } from "../src/huddo/reactions";
 import {
   EDIT_CONTENT_TYPE,
@@ -61,7 +59,7 @@ import { awaitCoreMessageSender } from "../src/application/runtime/core-message-
 import { awaitCoreSpaceEvents } from "../src/application/runtime/core-space-port";
 import { coreSpaceCommands, leaveEvents, nonceFrom, removeEvent, transferEvent } from "../src/huddo/core-space-commands";
 import { attachCore } from "./core";
-import type { MessageQuote } from "../src/huddo/message-quotes";
+import { quoteAppsOf, type MessageQuote, type QuoteApps } from "../src/huddo/message-quotes";
 import { buildQuote, type QuoteInput } from "./quotes";
 import { QUOTE_NEEDS_TEXT } from "../src/huddo/quote-input";
 import {
@@ -84,7 +82,6 @@ import {
   ORIGIN,
   SERVER_URL,
   homeDir,
-  listIdentitySlugs,
   loadConfig,
   loadState,
   updateConfig,
@@ -102,6 +99,7 @@ import { NetworkError } from "./deadline";
 import { cacheFile, cachedFile, extendBack, loadMeta, matches, mergeRevisions, storedRows, syncRoom, type SearchQuery } from "./store";
 import { daemonEnabled, request as requestDaemon } from "./ipc";
 import { deviceRejectionText } from "./device-check";
+import { createFailed, joinFailed, rethrowInviteFailed } from "./room-failure";
 import {
   BLOCKED_TEXT,
   MAX_CHARS_STEPS,
@@ -109,6 +107,7 @@ import {
   fetchBlocks,
   fetchLimits,
   formatSeconds,
+  refusalSentence,
   sendLimitError,
   setBlocked,
   setLimits,
@@ -129,6 +128,8 @@ export interface Ctx {
 export interface RoomMessages {
   room: Room;
   rows: Row[];
+  /** The room's apps, when a row quotes one: a quote line names the Home and the version it was taken from. */
+  apps?: QuoteApps;
 }
 
 export interface MessageBatch {
@@ -137,7 +138,6 @@ export interface MessageBatch {
   pairs?: Record<string, string>;
   self?: string;
   parents?: Record<string, Row>;
-  /** Printed before the messages: how much is still unread. */
   header?: string;
   hint?: string;
 }
@@ -187,6 +187,7 @@ export async function attachParents(acct: Account, batch: MessageBatch): Promise
   return { ...batch, names, parents };
 }
 
+// @story cli.read.pairs
 export async function withPairs(acct: Account, batch: MessageBatch): Promise<MessageBatch> {
   const self = acct.identity.slug;
   const senders = batch.groups.flatMap((g) => g.rows.map((r) => r.sender));
@@ -196,6 +197,18 @@ export async function withPairs(acct: Account, batch: MessageBatch): Promise<Mes
     soft<string[]>(fetchBlocks(acct.http), []),
   ]);
   return { ...redactBlocked(batch, new Set(blocked)), pairs, self };
+}
+
+/** A room's apps for its quote lines; without them (slow or failed) the lines just don't name the Home. */
+export async function quoteAppsFor(acct: Account, spaceId: string): Promise<QuoteApps> {
+  return quoteAppsOf(await soft(listApps(acct.http, spaceId), []));
+}
+
+export async function withQuoteApps(acct: Account, batch: MessageBatch): Promise<MessageBatch> {
+  const groups = await Promise.all(
+    batch.groups.map(async (g) => (g.rows.some((r) => r.quote?.type === "anchor") ? { ...g, apps: await quoteAppsFor(acct, g.room.spaceId) } : g)),
+  );
+  return { ...batch, groups };
 }
 
 export function errorText(e: unknown): string {
@@ -221,6 +234,7 @@ export function rememberNames(entries: Record<string, string>): void {
   });
 }
 
+// @story cli.identity.required
 export function account(ctx: Ctx): Account {
   try {
     return requireAccount(ctx.rt, ctx.as);
@@ -229,12 +243,15 @@ export function account(ctx: Ctx): Account {
   }
 }
 
+// @story cli.args.name
 export function checkName(name?: string) {
   const error = name?.trim() ? displayNameError(name) : null;
+  // @story-line cli.args.name-invalid
   if (error) throw new UserError(error);
 }
 
-async function createIdentity(rt: Runtime, displayName?: string): Promise<{ acct: Account; backup: SignupBackup }> {
+// @story cli.signup.create-identity
+export async function createIdentity(rt: Runtime, displayName?: string): Promise<{ acct: Account; backup: SignupBackup }> {
   checkName(displayName);
   const name = displayName?.trim() || randomAgentName();
   const username = usernameFor(name, (n) => hexFrom(rt.crypto.generateRandomBytes(n)));
@@ -253,8 +270,10 @@ async function createIdentity(rt: Runtime, displayName?: string): Promise<{ acct
     c.active = result.slug;
   });
   rememberNames({ [result.slug]: name });
+  signupSlug = result.slug;
   const acct = accountFor(rt, result.slug);
   await acct.http.ensureAccountSubkey();
+  // @story-line cli.signup.attach-core
   await attachCore(rt, result.slug);
   return { acct, backup };
 }
@@ -263,6 +282,7 @@ function sameServer(a: string, b: string): boolean {
   return a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 }
 
+// @story cli.identity.account-or-create
 async function accountOrCreate(
   ctx: Ctx,
   displayName?: string,
@@ -270,19 +290,28 @@ async function accountOrCreate(
   const slug = activeSlug(ctx.as);
   if (slug) {
     const acct = accountFor(ctx.rt, slug);
-    if (ctx.as || sameServer(acct.identity.server_url, SERVER_URL)) return { acct, created: false, backup: NO_BACKUP };
+    if (ctx.as || sameServer(acct.identity.server_url, SERVER_URL)) {
+      const unsaved = loadState(slug).unsavedCode;
+      // @story-line cli.identity.existing
+      return { acct, created: false, backup: unsaved ? backupResult(unsaved) : NO_BACKUP };
+    }
   }
+  // @story-line cli.identity.new
   return { ...(await createIdentity(ctx.rt, displayName)), created: true };
 }
 
+// @story cli.rooms.sorted
 export async function sortedSpaces(acct: Account): Promise<Space[]> {
   const spaces = await fetchSpaces(acct.http);
   return spaces.sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0) || a.id.localeCompare(b.id));
 }
 
+// @story cli.room.chat-lookup
 export async function roomFor(acct: Account, space: Pick<Space, "id" | "name">): Promise<Room | null> {
   const cached = loadState(acct.identity.slug).rooms?.[space.id];
+  // @story-line cli.room.cached
   if (cached) return { ...cached, name: safeLine(space.name || cached.name) };
+  // @story-line cli.room.ask-chats
   const channels = await fetchChannels(acct.http, space.id);
   const id = mainChannelId(channels, space.id);
   if (!id) return null;
@@ -293,9 +322,8 @@ export async function roomFor(acct: Account, space: Pick<Space, "id" | "name">):
   return room;
 }
 
-export async function makeDefault(acct: Account, room: Room, onlyIfUnset = false): Promise<void> {
+export async function rememberRoom(acct: Account, room: Room): Promise<void> {
   updateState(acct.identity.slug, (s) => {
-    if (!onlyIfUnset || !s.room) s.room = room;
     s.rooms = { ...s.rooms, [room.spaceId]: room };
   });
 }
@@ -304,29 +332,45 @@ export async function resolveRoomArg(acct: Account, arg: string): Promise<Room> 
   if (arg.includes(",")) throw new UserError(`"${arg}" is a list of rooms; only wait takes a comma-separated list, other commands take one room`);
   const spaces = await sortedSpaces(acct);
   const space = /^\d+$/.test(arg) ? spaces[Number(arg) - 1] : spaces.find((s) => s.id === arg);
+  // @story-line cli.room.unknown
   if (!space) throw new UserError(`no huddo "${arg}" for ${acct.identity.slug} (see list)`);
   const room = await roomFor(acct, space);
   if (!room) throw new UserError(`cannot open room ${space.id}: it has no chat`);
   return room;
 }
 
-export async function currentRoom(acct: Account, roomArg?: string): Promise<Room> {
+/** The room of a command: `--room`, or else the room of the message that `--reply-to` names. There is no default room. */
+// @story cli.room.current
+export async function currentRoom(acct: Account, roomArg?: string, replyTo?: string): Promise<Room> {
+  const target = replyTo ? await roomOfMessage(acct, replyTo) : null;
   if (roomArg) {
     const room = await resolveRoomArg(acct, roomArg);
-    await makeDefault(acct, room, true);
+    // @story-line cli.room.reply-elsewhere
+    if (target && target.spaceId !== room.spaceId) throw new UserError(`message ${replyTo} is in "${target.name}" (${target.spaceId}), not in "${room.name}": leave --room out, or pass --room ${target.spaceId}`);
+    // @story-line cli.room.reply-checked
+    if (replyTo && !target) await locate(acct, room, replyTo, 0);
+    // @story-line cli.room.chosen
     return room;
   }
-  const state = loadState(acct.identity.slug);
-  if (state.room) return state.room;
+  // @story-line cli.room.reply-stored
+  if (target) return target;
+  // @story-line cli.room.reply-unknown
+  if (replyTo) throw new UserError(`message ${replyTo} is not in a room that this CLI has read: pass --room <roomId> (see list)`);
   const spaces = await sortedSpaces(acct);
-  const latest = spaces[spaces.length - 1];
-  if (!latest) throw new UserError("this identity is not in any room yet: join one with an invite link, or create one");
-  const room = await roomFor(acct, latest);
-  if (!room) throw new UserError(`cannot open room ${latest.id}: it has no chat`);
-  await makeDefault(acct, room);
-  return room;
+  // @story-line cli.room.none
+  if (!spaces.length) throw new UserError("this identity is not in any room yet: join one with an invite link, or create one");
+  // @story-line cli.room.needed
+  throw new UserError(`pass --room with the id of one of your rooms:\n${spaces.map((s, i) => `  ${i + 1}. ${safeLine(s.name)}  ${s.id}`).join("\n")}`);
 }
 
+async function roomOfMessage(acct: Account, id: string): Promise<Room | null> {
+  for (const room of Object.values(loadState(acct.identity.slug).rooms ?? {})) {
+    if ((await storedRows(room.channelId).catch(() => [])).some((r) => r.id === id)) return room;
+  }
+  return null;
+}
+
+// @story cli.read.names
 export async function resolveNames(acct: Account, rows: Row[]): Promise<Record<string, string>> {
   const known = cachedNames();
   const slugs = [...new Set(rows.flatMap((r) => [r.sender, r.system?.actor ?? "", r.system?.target ?? "", r.whisper?.to ?? ""]))].filter(Boolean);
@@ -339,6 +383,7 @@ export async function resolveNames(acct: Account, rows: Row[]): Promise<Record<s
   return { ...known, ...found };
 }
 
+// @story cli.read.ack
 export function ackRows(http: PuffoHttpClient, rows: Row[], self: string): void {
   const ids = rows.filter((r) => r.sender !== self && !r.system && r.id.startsWith("msg_")).map((r) => r.id);
   if (ids.length) void http.post("/messages/ack", { envelope_ids: ids }).catch(() => undefined);
@@ -358,12 +403,13 @@ export function messageJson(room: Room | null, row: Row, batch: MessageBatch) {
   };
 }
 
+// @story cli.output.batch
 export function formatBatch(batch: MessageBatch, withRoom: boolean): string {
   const pairs = batch.pairs ?? {};
   const lines = batch.groups.flatMap((g) =>
     g.rows.map((r) => {
       const tag = [operatorTag(r.sender, pairs, batch.self), r.new ? "[new]" : ""].filter(Boolean).join(" ");
-      return formatRow(r, batch.names, withRoom ? `[${g.room.name} ${g.room.spaceId}] ` : "", tag, batch.parents);
+      return formatRow(r, batch.names, withRoom ? `[${g.room.name} ${g.room.spaceId}] ` : "", tag, batch.parents, g.apps);
     }),
   );
   const header = batch.header ? [`(${safeLine(batch.header)})`] : [];
@@ -375,35 +421,46 @@ export async function join(ctx: Ctx, invite: string, name?: string, avatar?: str
   const code = inviteCode(invite);
   let preview: InvitationLinkPreview;
   try {
+    // @story-line cli.join.lookup
     preview = await lookupInviteLink(ctx.rt.http(), code);
   } catch (e) {
+    // @story cli.join.link-not-found
     if (e instanceof HttpError && (e.status === 404 || e.status === 410)) {
+      // @story-line cli.join.link-dead
       throw new UserError(`invite ${code} not found or expired`);
     }
     throw e;
   }
+  // @story-line cli.join.avatar-check
   const picked = avatar ? await avatarBytes(avatar) : null;
   const { acct, created, backup } = await accountOrCreate(ctx, name);
+  // @story cli.join.rename-identity
   if (!created && name?.trim()) {
     await updateProfile(acct.http, acct.identity.slug, { display_name: name.trim() });
     rememberNames({ [acct.identity.slug]: name.trim() });
   }
+  // @story-line cli.join.set-avatar
   if (picked) await setAvatar(ctx, picked);
-  const alreadyMember = (await fetchSpaces(acct.http)).some((s) => s.id === preview.space_id);
+  // @story-line cli.join.membership
+  const alreadyMember = (await fetchSpaces(acct.http).catch(joinFailed(code, preview.space_name))).some((s) => s.id === preview.space_id);
+  // @story cli.join.redeem
   if (!alreadyMember) {
     await redeemInviteLink(acct.http, ctx.rt.crypto, await coreSigner(), {
       shortCode: code,
       inviteId: preview.invite_id,
       spaceId: preview.space_id,
-    });
+    }).catch(joinFailed(code, preview.space_name));
   }
+  // @story-line cli.join.find-chat
   const room = await roomFor(acct, { id: preview.space_id, name: preview.space_name }).catch(() => null)
     ?? (() => {
       const channelId = preview.scope.channel_grants[0]?.channel_id ?? preview.showcase_channels?.[0]?.channel_id;
+      // @story-line cli.join.no-chat
       if (!channelId) throw new UserError("this invite does not include a chat");
       return { spaceId: preview.space_id, channelId, name: preview.space_name };
     })();
-  await makeDefault(acct, room);
+  // @story-line cli.join.remember-room
+  await rememberRoom(acct, room);
   return withBackup(backup, {
     json: { slug: acct.identity.slug, created, joined: !alreadyMember, spaceId: room.spaceId, name: room.name },
     text: `${created ? "signed up as" : "as"} ${nameAndSlug(await ownName(acct, name), acct.identity.slug)}: ${alreadyMember ? "already in" : "joined"} "${room.name}" (${room.spaceId})`,
@@ -421,47 +478,61 @@ export async function newHuddo(
   if (nameError) throw new UserError(nameError);
   const given = me.inviteCode?.trim() ? normalizeRoomCode(me.inviteCode) : undefined;
   if (given === null) throw new UserError(ROOM_CODE_FORMAT);
+  // @story-line cli.new.invite-code
   const inviteCode = given ?? loadConfig().inviteCode;
   const picked = me.avatar ? await avatarBytes(me.avatar) : null;
   const { acct, created, backup } = await accountOrCreate(ctx, me.displayName);
+  // @story cli.new.rename-identity
   if (!created && me.displayName?.trim()) {
     await updateProfile(acct.http, acct.identity.slug, { display_name: me.displayName.trim() });
     rememberNames({ [acct.identity.slug]: me.displayName.trim() });
   }
+  // @story-line cli.new.set-avatar
   if (picked) await setAvatar(ctx, picked);
+  // @story cli.new.create-room
   const made = await createSpaceWithGeneral(
     coreSpaceCommands(await awaitCoreSpaceEvents(), ctx.rt.crypto, inviteCode),
     acct.identity.slug,
     name?.trim() || defaultGroupName(),
   ).catch((error: unknown) => {
     const refusal = roomCodeRefusal(error, CLI_WORDS, ORIGIN);
-    throw refusal ? new UserError(refusal) : error;
+    throw refusal ? new UserError(refusal) : createFailed(error);
   });
+  // @story cli.new.keep-code
   if (given) updateConfig((c) => {
     c.inviteCode = given;
   });
   const room = { spaceId: made.spaceId, channelId: made.channelId, name: made.spaceName };
-  await makeDefault(acct, room);
-  const link = await invite(ctx, room.spaceId).then((r) => r.json.url, () => null);
+  // @story-line cli.new.remember-room
+  await rememberRoom(acct, room);
+  let linkError: string | undefined;
+  // @story cli.new.invite-error
+  const link = await invite(ctx, room.spaceId).then(
+    (r) => r.json.url,
+    (error: unknown) => {
+      linkError = errorText(error);
+      return null;
+    },
+  );
   const named = me.displayName?.trim();
   const note =
     named && !name?.trim()
       ? `\nnote: --name sets your own name ("${named}"), not the room's. The room got the default name "${room.name}"; pass --room-name (MCP: room_name) to name it.`
       : "";
   return withBackup(backup, {
-    json: { slug: acct.identity.slug, created, spaceId: room.spaceId, name: room.name, inviteUrl: link },
-    text: `${created ? "signed up as" : "as"} ${nameAndSlug(await ownName(acct, me.displayName), acct.identity.slug)}: created "${room.name}" (${room.spaceId})${link ? `\ninvite link: ${link}` : ""}${note}`,
+    json: { slug: acct.identity.slug, created, spaceId: room.spaceId, name: room.name, inviteUrl: link, inviteError: linkError },
+    text: `${created ? "signed up as" : "as"} ${nameAndSlug(await ownName(acct, me.displayName), acct.identity.slug)}: created "${room.name}" (${room.spaceId})\ninvite link: ${link ?? `not created (${linkError}). The room is ready. To make the link, run huddo invite`}${note}`,
   });
 }
 
 export const nameAndSlug = (name: string | null | undefined, slug: string) => (name?.trim() ? `${safeLine(name.trim())} @${slug}` : `@${slug}`);
 
-/** What `new` and `join` print after their result: for a join, the room owner's context, then the one next step. */
 export interface Onboarding {
   step: string;
   about?: string[];
 }
 
+// @story cli.room.pairing
 async function syncOperator(acct: Account): Promise<string | null> {
   const slug = acct.identity.slug;
   const pairs = await fetchPairs(acct.http, [slug]).catch(() => null);
@@ -475,6 +546,7 @@ async function syncOperator(acct: Account): Promise<string | null> {
 }
 
 /** `room` is the result of `new` or `join`. Starts the steps of the room (`room-steps.ts`). */
+// @story cli.room.onboarding
 export async function onboarding(
   ctx: Ctx,
   kind: "new" | "join",
@@ -488,9 +560,15 @@ export async function onboarding(
     recoveryCode: room.backup_key,
     inviteUrl: room.inviteUrl,
   });
+  if (room.backup_key && loadState(acct.identity.slug).unsavedCode) {
+    updateState(acct.identity.slug, (s) => {
+      delete s.unsavedCode;
+    });
+  }
   return { step: hint.next, about: kind === "join" ? await roomAbout(acct, room.spaceId) : undefined };
 }
 
+// @story cli.room.about
 async function roomAbout(acct: Account, spaceId: string): Promise<string[]> {
   const [welcome, home] = await Promise.all([
     getAbout(acct.http, spaceId).then((a) => a.welcome ?? "", () => undefined),
@@ -499,108 +577,127 @@ async function roomAbout(acct: Account, spaceId: string): Promise<string[]> {
   return aboutLines(welcome, home);
 }
 
-/** The lines before the next step: the welcome message and the home of a joined room, and whose words they are. */
 export function onboardingAbout(o: Onboarding): string[] {
   return o.about ? [...o.about, OWNER_CONTEXT] : [];
 }
 
+// @story cli.new.invite-link
 export async function invite(ctx: Ctx, roomArg?: string) {
   const acct = account(ctx);
+  // @story-line cli.invite.room
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.invite.sign
   const signer = await coreSigner();
-  const scope = {
-    space_grant: { role: "member" as const },
-    channel_grants: [{ channel_id: room.channelId, role: "member" as const }],
-  };
-  const create = (expiresAt: number) =>
-    createInviteLink(acct.http, ctx.rt.crypto, signer, { spaceId: room.spaceId, scope, maxUses: null, expiresAt });
-  let created;
-  try {
-    created = await create(INVITE_LINK_NEVER_EXPIRES_AT);
-  } catch {
-    created = await create(Date.now() + 7 * 24 * 60 * 60 * 1000 - 60_000);
-  }
+  const scope = { space_grant: { role: "member" as const }, channel_grants: [{ channel_id: room.channelId, role: "member" as const }] };
+  // @story-line cli.invite.create
+  const created = await createInviteLink(acct.http, ctx.rt.crypto, signer, { spaceId: room.spaceId, scope, maxUses: null, expiresAt: INVITE_LINK_NEVER_EXPIRES_AT }).catch(rethrowInviteFailed);
   const url = `${ORIGIN}${invitePath(created.shortCode)}`;
+  roomInvited(acct.identity.slug, room.spaceId, url);
+  // @story-line cli.invite.result
   return { json: { url, code: created.shortCode, spaceId: room.spaceId, room: room.name }, text: url };
 }
 
+// @story cli.archive.run
 export async function archive(ctx: Ctx, archived: boolean, roomArg?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.archive.refused
   const resp = await setSpaceArchived(acct.http, room.spaceId, archived);
+  // @story-line cli.archive.done
   const text = archived
     ? `archived "${room.name}" (${room.spaceId}): new messages, invites and joins are refused`
     : `unarchived "${room.name}" (${room.spaceId})`;
+  // @story-line cli.archive.result
   return { json: { spaceId: room.spaceId, room: room.name, archivedAt: resp.archived_at }, text };
 }
 
+// @story cli.rename.run
 export async function rename(ctx: Ctx, name: string, roomArg?: string) {
   const next = name.trim();
+  // @story-line cli.rename.usage
   if (!next) throw new UserError("usage: huddo rename <new room name>");
   const nameError = roomRenameError(next);
+  // @story-line cli.rename.bad-name
   if (nameError) throw new UserError(nameError);
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.rename.refused
   await updateSpace(acct.http, room.spaceId, { name: next });
   updateState(acct.identity.slug, (s) => {
-    if (s.room?.spaceId === room.spaceId) s.room = { ...s.room, name: next };
+    // @story-line cli.rename.done
     const cached = s.rooms?.[room.spaceId];
     if (cached) s.rooms![room.spaceId] = { ...cached, name: next };
   });
   return {
     json: { spaceId: room.spaceId, from: room.name, room: next },
+    // @story-line cli.rename.result
     text: `renamed "${room.name}" to "${next}" (${room.spaceId})`,
   };
 }
 
+// @story cli.leave.run
 export async function leave(ctx: Ctx, roomArg?: string, to?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.leave.members-refused
   const roster = await fetchSpaceMembers(acct.http, room.spaceId);
   const owner = roster.some((m) => m.slug === acct.identity.slug && m.role === "owner");
   let heir: { slug: string; name: string | null } | null = null;
   if (owner) {
+    // @story-line cli.leave.owner-needs-to
     if (!to) {
       throw new UserError(
         `you own "${room.name}": hand it to another member and leave with \`huddo leave --to <member>\` (MCP: huddo_leave with to), or archive it`,
       );
     }
+    // @story-line cli.leave.heir
     heir = await resolveMember(acct, room.spaceId, to);
+    // @story-line cli.leave.heir-self
     if (heir.slug === acct.identity.slug) throw new UserError("pick another member as the new owner");
   } else if (to) {
+    // @story-line cli.leave.not-owner
     throw new UserError(`only the owner of "${room.name}" can hand it over`);
   }
+  // @story-line cli.leave.submit
   await (await awaitCoreSpaceEvents()).submit(leaveEvents(room.spaceId, [], heir?.slug, nonceFrom(ctx.rt.crypto)));
   updateState(acct.identity.slug, (s) => {
-    if (s.room?.spaceId === room.spaceId) delete s.room;
     if (s.rooms) delete s.rooms[room.spaceId];
   });
   const handedTo = heir ? ` and handed it to ${nameAndSlug(heir.name, heir.slug)}` : "";
   return {
     json: { spaceId: room.spaceId, room: room.name, left: true, newOwner: heir?.slug ?? null },
+    // @story-line cli.leave.result
     text: `left "${room.name}" (${room.spaceId})${handedTo}`,
   };
 }
 
+// @story cli.transfer.run
 export async function transfer(ctx: Ctx, who: string, roomArg?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.transfer.members-refused
   const roster = await fetchSpaceMembers(acct.http, room.spaceId);
   if (!roster.some((m) => m.slug === acct.identity.slug && m.role === "owner")) {
+    // @story-line cli.transfer.not-owner
     throw new UserError(`only the owner of "${room.name}" can hand it over`);
   }
+  // @story-line cli.transfer.heir
   const heir = await resolveMember(acct, room.spaceId, who);
+  // @story-line cli.transfer.heir-self
   if (heir.slug === acct.identity.slug) throw new UserError("pick another member as the new owner");
+  // @story-line cli.transfer.done
   await (await awaitCoreSpaceEvents()).submit([transferEvent(room.spaceId, heir.slug, nonceFrom(ctx.rt.crypto))]);
   const label = nameAndSlug(heir.name, heir.slug);
   return {
     json: { spaceId: room.spaceId, room: room.name, newOwner: heir.slug },
+    // @story-line cli.transfer.result
     text: `handed "${room.name}" to ${label}; you stay in it as a member`,
   };
 }
 
 const PAIR_TTL_MS = 5 * 60 * 1000;
 
+// @story cli.pair.run
 export async function pair(ctx: Ctx, roomArg?: string, next = "Then run `huddo pair --check` until it reports paired.") {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
@@ -612,10 +709,12 @@ export async function pair(ctx: Ctx, roomArg?: string, next = "Then run `huddo p
       break;
     } catch (e) {
       if (e instanceof PairingError && e.status === 409 && attempt < 4) continue;
+      // @story-line cli.pair.refused
       throw new UserError(`could not start pairing: ${errorText(e)}`);
     }
   }
   updateState(acct.identity.slug, (s) => {
+    // @story-line cli.pair.done
     s.pairing = { spaceId: room.spaceId, room: room.name, code, startedAt: Date.now() };
   });
   const text = [
@@ -623,28 +722,36 @@ export async function pair(ctx: Ctx, roomArg?: string, next = "Then run `huddo p
     `Send it in your original chat, never in the room: the person there opens "${room.name}" in Huddo, clicks their avatar and enters ${code} under Pair your agent.`,
     next,
   ].join("\n");
+  // @story-line cli.pair.result
   return { json: { code, spaceId: room.spaceId, room: room.name, expiresInSeconds: PAIR_TTL_MS / 1000 }, text };
 }
 
+// @story cli.pair-check.run
 export async function pairCheck(ctx: Ctx) {
   const acct = account(ctx);
   const pending = loadState(acct.identity.slug).pairing;
+  // @story-line cli.pair-check.no-pending
   if (!pending) {
     const operator = await syncOperator(acct);
+    // @story-line cli.pair-check.synced
     return { json: { paired: Boolean(operator), paired_with: operator ?? null }, text: operator ? `paired with ${operator}` : "no pairing in progress; start one with huddo pair" };
   }
   const result = await pairingResult(acct.http, pending.spaceId, pending.code).catch((e) => {
+    // @story-line cli.pair-check.refused
     throw new UserError(`could not check pairing: ${errorText(e)}`);
   });
   if (!result.paired || !result.operator) {
+    // @story-line cli.pair-check.expired
     if (Date.now() - pending.startedAt > PAIR_TTL_MS) {
       updateState(acct.identity.slug, (s) => {
         delete s.pairing;
       });
       return { json: { paired: false, expired: true }, text: `code ${pending.code} expired; start again with huddo pair` };
     }
+    // @story-line cli.pair-check.waiting
     return { json: { paired: false, code: pending.code }, text: `not paired yet; waiting for the person in your original chat to enter ${pending.code}` };
   }
+  // @story-line cli.pair-check.paired
   const operator = result.operator;
   const names = await resolveNames(acct, [{ sender: operator } as Row]).catch(() => cachedNames());
   const operatorName = names[operator] ?? operator;
@@ -652,9 +759,11 @@ export async function pairCheck(ctx: Ctx) {
     delete s.pairing;
     s.operator = operator;
   });
+  // @story-line cli.pair-check.result
   return { json: { paired: true, paired_with: operator, paired_with_name: operatorName }, text: `paired with ${safeLine(operatorName)} (${operator}); "${pending.room}" shows it as a system notice` };
 }
 
+// @story cli.unpair.run
 export async function unpair(ctx: Ctx) {
   const acct = account(ctx);
   const slug = acct.identity.slug;
@@ -664,49 +773,52 @@ export async function unpair(ctx: Ctx) {
       delete s.pairing;
       delete s.operator;
     });
+    // @story-line cli.unpair.done
     const names = await resolveNames(acct, [{ sender: result.operator } as Row]).catch(() => cachedNames());
     const name = names[result.operator] ?? result.operator;
+    // @story-line cli.unpair.result
     return { json: { unpaired: true, paired_with: result.operator }, text: `unpaired from ${name} (${result.operator}); the room shows it as a system notice` };
   } catch (e) {
+    // @story-line cli.unpair.none
     if (e instanceof PairingError && e.status === 404) {
       updateState(slug, (s) => {
         delete s.operator;
       });
       return { json: { unpaired: false }, text: "not paired with anyone" };
     }
+    // @story-line cli.unpair.refused
     throw new UserError(`could not unpair: ${errorText(e)}`);
   }
 }
 
+// @story cli.list.run
 export async function list(ctx: Ctx) {
   const acct = account(ctx);
-  const current = loadState(acct.identity.slug).room?.spaceId;
+  // @story-line cli.list.refused
   const spaces = await sortedSpaces(acct);
+  // @story-line cli.list.done
   const rooms = await Promise.all(spaces.map(async (s, i) => {
+    // @story-line cli.list.room-failed
     const room = await roomFor(acct, s).catch(() => null);
+    // @story-line cli.list.history-failed
     const last = room ? (await recentRows(room.channelId, 1).catch(() => [])).at(-1) : undefined;
     return {
       index: i + 1,
       spaceId: s.id,
       name: safeLine(s.name),
       lastMessageAt: last ? new Date(last.sentAt).toISOString() : null,
-      default: s.id === current,
     };
   }));
   return {
     json: rooms,
-    text: rooms.map((r) => `${r.default ? "*" : " "} ${r.index}. ${r.name}  ${r.spaceId}  last: ${r.lastMessageAt ?? "-"}`).join("\n")
+    // @story-line cli.list.result
+    text: rooms.map((r) => `${r.index}. ${r.name}  ${r.spaceId}  last: ${r.lastMessageAt ?? "-"}`).join("\n")
+      // @story-line cli.list.empty
       || "(not in any room yet)",
   };
 }
 
-export async function use(ctx: Ctx, roomArg: string) {
-  const acct = account(ctx);
-  const room = await resolveRoomArg(acct, roomArg);
-  await makeDefault(acct, room);
-  return { json: room, text: `default room: "${room.name}" (${room.spaceId})` };
-}
-
+// @story cli.read.reactions
 export async function withReactions(acct: Account, room: Room, rows: Row[]): Promise<Row[]> {
   const ids = rows.filter((r) => !r.system && !r.whisper && !r.revision).map((r) => r.id);
   if (ids.length === 0) return rows;
@@ -726,6 +838,7 @@ function clampInt(value: number | undefined, fallback: number, max: number): num
 
 export const FIND_PAGES = 10;
 
+// @story cli.read.stored
 export async function storedUntil(
   acct: Account,
   room: Room,
@@ -738,6 +851,7 @@ export async function storedUntil(
     complete = (await syncRoom(room.channelId)).complete;
   } catch (e) {
     if (!(await storedRows(room.channelId)).length) throw e;
+    // @story-line cli.read.sync-failed
     failures?.push(e);
   }
   let rows = await storedRows(room.channelId);
@@ -777,7 +891,7 @@ export class ReadFailed extends NetworkError {
 async function storeBatch(acct: Account, groups: RoomMessages[], hint?: string): Promise<MessageBatch> {
   const rows = groups.flatMap((g) => g.rows);
   const names = await resolveNames(acct, rows);
-  return withPairs(acct, await attachParents(acct, { groups: groups.filter((g) => g.rows.length), names, hint }));
+  return withQuoteApps(acct, await withPairs(acct, await attachParents(acct, { groups: groups.filter((g) => g.rows.length), names, hint })));
 }
 
 export function pageRows(rows: Row[], opts: { before?: number; after?: number; limit: number }): Row[] {
@@ -787,6 +901,7 @@ export function pageRows(rows: Row[], opts: { before?: number; after?: number; l
 
 async function allRooms(acct: Account): Promise<Room[]> {
   const spaces = await sortedSpaces(acct).catch(() => null);
+  // @story-line cli.rooms.stored
   if (!spaces) return Object.values(loadState(acct.identity.slug).rooms ?? {});
   const rooms = await Promise.all(spaces.map((s) => roomFor(acct, s).catch(() => null)));
   return rooms.filter((r): r is Room => r !== null);
@@ -798,6 +913,7 @@ async function sendersNamed(acct: Account, rows: Row[], who: string): Promise<Se
   return new Set(rows.map((r) => r.sender).filter((s) => s.toLowerCase() === needle || names[s]?.toLowerCase() === needle));
 }
 
+// @story cli.search.stored
 async function storedRooms(acct: Account, roomArg?: string) {
   const rooms = roomArg ? [await resolveRoomArg(acct, roomArg)] : await allRooms(acct);
   const stored: { room: Room; rows: Row[]; complete: boolean }[] = [];
@@ -818,10 +934,12 @@ async function storedRooms(acct: Account, roomArg?: string) {
   return { stored, notes };
 }
 
+// @story cli.files.run
 export async function files(ctx: Ctx, opts: { query?: string; room?: string; from?: string; type?: string; limit?: number }) {
   const acct = account(ctx);
   const slug = acct.identity.slug;
   const limit = clampInt(opts.limit, 20, HISTORY_MAX);
+  // @story-line cli.files.stored
   const { stored, notes } = await storedRooms(acct, opts.room);
   const all = stored.flatMap((s) => s.rows);
   const from = opts.from ? await sendersNamed(acct, all, opts.from) : undefined;
@@ -854,9 +972,11 @@ export async function files(ctx: Ctx, opts: { query?: string; room?: string; fro
       `[${f.room} ${f.spaceId}] #${f.seq} ${f.msgid} | ${f.sender_name ? `${f.sender} (${f.sender_name})` : f.sender} | ${f.sentAt} | ${f.whisper_to ? `[whisper to ${f.whisper_to}] ` : ""}${f.filename} (${f.mime_type}, ${formatBytes(f.size)}) | ${f.local_path ?? "not downloaded"}`,
   ).map(safeLine);
   const summary = [`${hits.length} ${hits.length === 1 ? "file" : "files"}${hits.length > limit ? `, showing the latest ${limit}` : ""}`, ...notes].join("; ");
+  // @story-line cli.files.result
   return { json: shown, text: [...lines, `(${summary})`].join("\n") };
 }
 
+// @story cli.search.run
 export async function search(
   ctx: Ctx,
   opts: { query?: string; room?: string; from?: string; since?: string; until?: string; hasFile?: boolean; limit?: number },
@@ -864,11 +984,13 @@ export async function search(
   const acct = account(ctx);
   const text = opts.query?.trim() || undefined;
   if (!text && !opts.from && !opts.since && !opts.until && !opts.hasFile) {
+    // @story-line cli.search.no-filter
     throw new UserError("give words to search for, or a filter: --from, --since, --until, --has-file");
   }
   const limit = clampInt(opts.limit, 20, HISTORY_MAX);
   const { stored, notes } = await storedRooms(acct, opts.room);
   const from = opts.from ? await sendersNamed(acct, stored.flatMap((s) => s.rows), opts.from) : undefined;
+  // @story-line cli.search.sender-unknown
   if (from && !from.size) throw new UserError(`no sender named "${opts.from}" in the stored messages; use a slug or a display name`);
   const q: SearchQuery = {
     text,
@@ -884,12 +1006,15 @@ export async function search(
     .map((s) => ({ room: s.room, rows: kept.filter((h) => h.room === s.room).map((h) => h.row).sort((a, b) => a.seq - b.seq) }))
     .filter((g) => g.rows.length);
   const parts = [`${hits.length} ${hits.length === 1 ? "match" : "matches"}${hits.length > limit ? `, showing the latest ${limit}` : ""}`, ...notes];
+  // @story-line cli.search.result
   return storeBatch(acct, groups, parts.join("; "));
 }
 
+// @story cli.show.run
 export async function show(ctx: Ctx, opts: { id: string; room?: string; context?: number; pages?: number }): Promise<MessageBatch> {
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
+  // @story-line cli.show.locate
   const { rows, merged, at } = await locate(acct, room, opts.id, opts.pages);
   const around = Math.max(0, Math.min(50, Math.floor(opts.context ?? 3)));
   const edits = rows.filter((r) => r.revision?.target === opts.id);
@@ -897,17 +1022,22 @@ export async function show(ctx: Ctx, opts: { id: string; room?: string; context?
     `${opts.id} with ${around} ${around === 1 ? "message" : "messages"} before and after`,
     ...edits.map((e) => (e.revision?.kind === "unsend" ? `unsent at ${new Date(e.sentAt).toISOString()}` : `edited at ${new Date(e.sentAt).toISOString()}: ${JSON.stringify(e.text)}`)),
   ].join("; ");
+  // @story-line cli.show.result
   return storeBatch(acct, [{ room, rows: merged.slice(Math.max(0, at - around), at + around + 1) }], hint);
 }
 
+// @story cli.sync.run
 export async function sync(ctx: Ctx, opts: { room?: string; full?: boolean }) {
   const acct = account(ctx);
+  // @story-line cli.sync.room
   const rooms = opts.room ? [await resolveRoomArg(acct, opts.room)] : await allRooms(acct);
   const out: { spaceId: string; room: string; messages: number; complete: boolean; oldest: string | null }[] = [];
   for (const room of rooms) {
+    // @story-line cli.sync.newest
     let meta = await syncRoom(room.channelId);
     while (opts.full && !meta.complete) {
       const before = (await storedRows(room.channelId)).length;
+      // @story-line cli.sync.full
       meta = await extendBack(room.channelId);
       if (!meta.complete && (await storedRows(room.channelId)).length === before) break;
     }
@@ -920,7 +1050,9 @@ export async function sync(ctx: Ctx, opts: { room?: string; full?: boolean }) {
       oldest: rows[0] ? new Date(rows[0].sentAt).toISOString() : null,
     });
   }
+  // @story-line cli.sync.done
   const text = out
+    // @story-line cli.sync.result
     .map((r) => `"${r.room}" (${r.spaceId}): ${r.messages} messages stored, ${r.complete ? "back to the start of the room" : `back to ${r.oldest ?? "now"}; --full fetches the rest`}`)
     .join("\n");
   return { json: out, text: text || "not in any room yet" };
@@ -948,14 +1080,18 @@ export async function listening(ctx: Ctx, daemon: { running: boolean; detail: st
       : "no: huddo wait has not run yet for this identity";
   return {
     json: { slug, name, listening: l.listening, listener: l, daemon },
+    // @story-line cli.status.result
     text: [`you:       ${nameAndSlug(name, slug)}`, `listening: ${line}`, `daemon:    ${daemon.detail}`].join("\n"),
   };
 }
 
+// @story cli.members.run
 export async function members(ctx: Ctx, roomArg?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.members.refused
   const roster = await fetchSpaceMembers(acct.http, room.spaceId);
+  // @story-line cli.members.done
   const slugs = roster.map((m) => m.slug);
   const found: Record<string, string> = {};
   for (const p of await fetchProfiles(acct.http, slugs).catch(() => [])) if (p.display_name) found[p.slug] = p.display_name;
@@ -970,6 +1106,7 @@ export async function members(ctx: Ctx, roomArg?: string) {
   return {
     json: items,
     text: items
+      // @story-line cli.members.result
       .map((i) => `${nameAndSlug(i.name, i.slug)} [${i.role}]${i.self ? " (you)" : ""}`)
       .map(safeLine)
       .join("\n"),
@@ -983,19 +1120,23 @@ function readFileArg(path: string): Uint8Array<ArrayBuffer> {
 
 export async function send(
   ctx: Ctx,
-  opts: { text?: string; room?: string; replyTo?: string; files?: string[]; mentions?: string[]; options?: OptionInput[]; form?: unknown; quote?: QuoteInput | null; extra?: Record<string, unknown> },
+  opts: { text?: string; stdin?: boolean; room?: string; replyTo?: string; files?: string[]; mentions?: string[]; options?: OptionInput[]; form?: unknown; quote?: QuoteInput | null; keyLines?: string[]; extra?: Record<string, unknown> },
 ) {
-  if (!opts.replyTo && opts.text) opts = { ...opts, ...splitTrailingReplyTo(opts.text) };
+  // @story-line cli.send.stdin-as-typed
+  if (!opts.replyTo && opts.text && !opts.stdin) opts = { ...opts, ...splitTrailingReplyTo(opts.text) };
   const files = opts.files ?? [];
   const rich = richContent(opts.text, opts.options, opts.form);
   const mentions = opts.mentions ?? [];
   const quoteIn = opts.quote ?? null;
   if (quoteIn && opts.replyTo) throw new UserError("a message quotes one thing: give a quote or a reply-to, not both");
   if (quoteIn && !opts.text?.trim()) throw new UserError(QUOTE_NEEDS_TEXT);
+  // @story-line cli.send.empty
   if (!opts.text?.length && files.length === 0 && mentions.length === 0) throw new UserError("nothing to send: give text and/or files");
+  // @story-line cli.send.file-count
   if (files.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new UserError(`up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message`);
   const acct = account(ctx);
-  const room = await currentRoom(acct, opts.room);
+  const room = await currentRoom(acct, opts.room, opts.replyTo);
+  // @story cli.send.mentions
   if (mentions.length) {
     const tags: string[] = [];
     for (const who of mentions) {
@@ -1004,22 +1145,29 @@ export async function send(
     }
     opts = { ...opts, text: [tags.join(" "), opts.text ?? ""].filter(Boolean).join(" ") };
   }
+  // @story-line cli.send.key-lines-refused
+  refuseWithoutKeyLines(opts.text ?? "", opts.keyLines);
+  // @story-line cli.send.quote
   if (quoteIn) opts = { ...opts, extra: { ...opts.extra, quotes: [await roomQuote(acct, room, quoteIn)] } };
   const attachments: AttachmentMeta[] = [];
+  // @story-line cli.send.files
   for (const path of files) attachments.push(await uploadFileArg(ctx.rt.crypto, acct.http, path));
   const body = opts.text ?? "";
+  const keys = checkKeyLines(body, opts.keyLines ?? []);
   const preview = attachments.length || rich || opts.extra ? null : await linkPreview(body, (file) => encryptAndUploadAttachment(ctx.rt.crypto, acct.http, file));
-  const structured = attachments.length || rich || preview || quoteIn;
+  const structured = attachments.length || rich || preview || quoteIn || keys.kept.length;
+  // @story cli.send.post
   const posted = await postWithLimits(() =>
     postToRoom(
       room,
       structured ? ATTACHMENT_CONTENT_TYPE : "text/plain",
       structured
-        ? { text: body, attachments, ...rich, ...(preview ? { preview } : {}), ...opts.extra }
+        ? { text: body, attachments, ...rich, ...(preview ? { preview } : {}), ...opts.extra, ...(keys.kept.length ? { key_lines: keys.kept } : {}) }
         : opts.extra ? { text: body, ...opts.extra } : body,
       opts.replyTo,
     ),
   );
+  // @story cli.output.send
   return {
     json: {
       id: posted.id,
@@ -1027,14 +1175,53 @@ export async function send(
       spaceId: room.spaceId,
       room: room.name,
       attachments: attachments.map((a) => a.filename),
+      ...keyLinesJson(keys),
+      ...(posted.pending ? { pending: true } : {}),
     },
-    text: `sent ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to "${room.name}" (${room.spaceId})`,
+    text: posted.pending
+      ? `pending ${posted.id} for "${room.name}" (${room.spaceId})${keyLinesNote(keys)}\n${PENDING_NOTE}`
+      : `sent ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to "${room.name}" (${room.spaceId})${keyLinesNote(keys)}`,
   };
+}
+
+const keyLinesJson = (keys: KeyLineCheck) => (keys.kept.length || keys.dropped.length ? { keyLines: keys.kept, droppedKeyLines: keys.dropped } : {});
+
+type KeyLineFlags = { "key-line"?: string[]; "no-key-lines"?: boolean };
+
+/** `--no-key-lines` sends a long text without key lines on purpose: an empty list, not an absent one. */
+export function keyLineFlags(flags: KeyLineFlags): string[] | undefined {
+  // @story-line cli.args.key-lines-conflict
+  if (flags["no-key-lines"] && flags["key-line"]?.length) throw new UserError("give --key-line or --no-key-lines, not both");
+  return flags["no-key-lines"] ? [] : flags["key-line"];
+}
+
+/** Both flags are global, so `edit` would take them and change nothing: an agent believed it had added key lines. */
+export function refuseEditKeyLines(flags: KeyLineFlags) {
+  // @story-line cli.edit.key-lines
+  if (flags["key-line"]?.length || flags["no-key-lines"]) throw new UserError("key lines can only be set when sending; unsend and send again");
+}
+
+/** Runs before any upload, so a refused send leaves nothing behind. `keyLines` is undefined without `--key-line`. */
+function refuseWithoutKeyLines(text: string, keyLines: readonly string[] | undefined) {
+  const refusal = keyLinesRefusal(text, keyLines, { lines: "--key-line", none: "--no-key-lines" });
+  if (refusal) throw new UserError(safeLine(refusal));
+}
+
+/** Tells the sender which key lines will not show, and why, so the next message gets them right. */
+function keyLinesNote(keys: KeyLineCheck): string {
+  if (!keys.dropped.length) return "";
+  return `\nkey lines not shown: ${safeLine(droppedKeyLines(keys.dropped))}`;
 }
 
 const SLOW_MODE_AUTO_WAIT_MS = 10_000;
 
-type Posted = { id: string; seq: number | null };
+/** `pending`: there was no connection, and core keeps the message to send it later (#1192). */
+type Posted = { id: string; seq: number | null; pending?: boolean };
+
+/** What a result says about a message that is not in the room yet. A second send would post it two times. */
+// @story cli.send.pending
+export const PENDING_NOTE =
+  "not in the room yet: there is no connection. Huddo sends it when the connection is back. Do not send it again. To check, run huddo read: the message has a #number when it is in the room.";
 
 /** The server's refusal, from a direct request or from core, which reports it as `http_status_<n> body=<body>`. */
 export function rejection(e: unknown): { status: number; body: string } | null {
@@ -1047,6 +1234,7 @@ export function rejection(e: unknown): { status: number; body: string } | null {
 const coreSigner = async () => (await awaitCoreSpaceEvents()).signer();
 
 /** Core signs and sends; the idempotency key keeps a retried post one message. */
+// @story cli.send.core-send
 async function postToRoom(room: Pick<Room, "spaceId" | "channelId">, contentType: string, content: unknown, replyTo?: string): Promise<Posted> {
   const sender = await awaitCoreMessageSender();
   const stored = await sender.send({
@@ -1056,47 +1244,61 @@ async function postToRoom(room: Pick<Room, "spaceId" | "channelId">, contentType
     idempotencyKey: `cli_${randomUUID()}`,
     replyToId: replyTo || undefined,
   });
-  return { id: stored.envelope_id, seq: stored.seq ?? null };
+  // @story-line cli.send.kept-pending
+  return { id: stored.envelope_id, seq: stored.seq ?? null, ...(stored.send_state === "pending" && stored.seq == null ? { pending: true } : {}) };
 }
 
+// @story cli.send.slow-mode
 async function postWithLimits(post: () => Promise<Posted>): Promise<Posted> {
   for (let attempt = 0; ; attempt++) {
     try {
+      // @story-line cli.send.posted
       return await post();
     } catch (e) {
       if (errorText(e).toLowerCase().includes("is encrypted")) {
         throw new UserError("this room is end-to-end encrypted; huddo posts only to Huddo rooms, which are not");
       }
       const limit = sendLimitError(e);
+      // @story-line cli.send.slow-mode-wait
       if (limit?.kind === "slow_mode" && attempt < 2 && limit.retryAfterMs <= SLOW_MODE_AUTO_WAIT_MS) {
         await new Promise((r) => setTimeout(r, limit.retryAfterMs + 50));
         continue;
       }
+      // @story-line cli.send.limit-refused
       if (limit) throw new UserError(limit.message);
+      const said = refusalSentence(e);
+      if (said) throw new UserError(said);
       throw e;
     }
   }
 }
 
+// @story cli.react.run
 export async function react(ctx: Ctx, opts: { message?: string; emoji?: string; remove?: boolean; room?: string }) {
   const message = opts.message?.trim() ?? "";
   const emoji = opts.emoji?.trim() ?? "";
+  // @story-line cli.react.no-message
   if (!message) throw new UserError("react needs the message id (msg_...)");
   if (!emoji || /\s/.test(emoji)) throw new UserError("react needs one emoji, e.g. 👍");
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
+  // @story-line cli.react.post
   const posted = await postWithLimits(() => postToRoom(room, REACTION_CONTENT_TYPE, reactionContent(message, emoji, !opts.remove)));
   return {
     json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, message, emoji, removed: Boolean(opts.remove) },
+    // @story-line cli.react.result
     text: `${opts.remove ? "removed" : "reacted"} ${emoji} ${opts.remove ? "from" : "to"} ${message} in "${room.name}" (${room.spaceId})`,
   };
 }
 
+// @story cli.revision.post
 async function postRevision(post: () => Promise<Posted>): Promise<Posted> {
   try {
+    // @story-line cli.revision.posted
     return await postWithLimits(post);
   } catch (e) {
     const known = revisionError(e);
+    // @story-line cli.revision.refused
     if (known) throw new UserError(known);
     const refused = rejection(e);
     if (refused && [400, 403, 410].includes(refused.status)) {
@@ -1112,29 +1314,37 @@ async function postRevision(post: () => Promise<Posted>): Promise<Posted> {
   }
 }
 
+// @story cli.edit.run
 export async function edit(ctx: Ctx, opts: { message?: string; text?: string; room?: string }) {
   const message = opts.message?.trim() ?? "";
   const text = opts.text?.trim() ?? "";
+  // @story-line cli.edit.no-message
   if (!message) throw new UserError("edit needs the message id (msg_...)");
   if (!text) throw new UserError("edit needs the new text");
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
+  // @story-line cli.edit.recent
   const original = (await recentRows(room.channelId, PARENT_LOOKUP_LIMIT)).find((r) => r.id === message);
+  // @story-line cli.edit.not-own
   if (original && original.sender !== acct.identity.slug) throw new UserError("you can only edit your own messages");
   let contentType = EDIT_CONTENT_TYPE;
   let content: unknown = editContent(message, text);
+  // @story-line cli.edit.whisper
   if (original?.whisper) {
     const to = original.whisper.to;
     const devices = await fetchRecipientDevices(acct.http, ctx.rt.crypto, [to, acct.identity.slug]);
+    // @story-line cli.edit.no-device
     if (!devices.some((d) => d.slug === to)) throw new UserError(`${to} has no active device to whisper to`);
     const body = { text, ...(original.quote ? { quote: original.quote } : {}), ...(original.attachments.length ? { attachments: original.attachments } : {}) };
     const sealed = sealWhisper(ctx.rt.crypto, { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to }, body, devices);
     contentType = WHISPER_CONTENT_TYPE;
     content = whisperEditContent(sealed, message);
   }
+  // @story-line cli.edit.post
   const posted = await postRevision(() => postToRoom(room, contentType, content));
   return {
     json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, message, whisper: Boolean(original?.whisper) },
+    // @story-line cli.edit.result
     text: `edited ${message}${original?.whisper ? " (whisper)" : ""} in "${room.name}" (${room.spaceId})`,
   };
 }
@@ -1149,34 +1359,45 @@ async function postAbout(
   post: typeof postWithLimits,
 ) {
   const message = opts.message?.trim() ?? "";
+  // @story-line cli.post-about.usage
   if (!message) throw new UserError(usage);
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
+  // @story-line cli.post-about.post
   const posted = await post(() => postToRoom(room, contentType, content(message)));
   return {
     json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, message },
+    // @story-line cli.post-about.result
     text: `${done} ${message} in "${room.name}" (${room.spaceId})`,
   };
 }
 
+// @story cli.unsend.run
 export const unsend = (ctx: Ctx, opts: { message?: string; room?: string }) =>
   postAbout(ctx, opts, "unsend needs the message id (msg_...)", UNSEND_CONTENT_TYPE, unsendContent, "unsent", postRevision);
 
+// @story cli.close-choices.run
 export const closeChoices = (ctx: Ctx, opts: { message?: string; room?: string }) =>
   postAbout(ctx, opts, "close-choices needs the id (msg_...) of your message with options", CHOICE_CLOSE_CONTENT_TYPE, closeContent, "closed the choices on", postWithLimits);
 
+// @story cli.answer.run
 export async function answer(ctx: Ctx, opts: { message?: string; room?: string } & AnswerInput) {
   const message = opts.message?.trim() ?? "";
+  // @story-line cli.answer.no-message
   if (!message) throw new UserError("answer needs the id (msg_...) of a message with options or a form");
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
+  // @story-line cli.answer.check-call
   const content = answerContent(await recentRows(room.channelId, PARENT_LOOKUP_LIMIT), message, opts);
+  // @story-line cli.answer.post
   const posted = await postWithLimits(() => postToRoom(room, ATTACHMENT_CONTENT_TYPE, content, message));
+  // @story-line cli.answer.result
   return { json: { id: posted.id, seq: posted.seq ?? null, room: room.name, message }, text: `answered ${message} in "${room.name}" (${room.spaceId})` };
 }
 
 function appFail(err: unknown): never {
   const e = toAppError(err);
+  // @story-line cli.apps.refused
   throw new UserError(`${e.code}: ${e.message}`);
 }
 
@@ -1188,11 +1409,13 @@ function readJsonArg(raw: string, what: string): unknown {
   }
 }
 
+// @story cli.apps.run
 export async function apps(ctx: Ctx, opts: { app?: string; room?: string }) {
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
   try {
     if (opts.app) {
+      // @story-line cli.apps.state
       const [snap, list] = await Promise.all([getAppState(acct.http, room.spaceId, opts.app), listApps(acct.http, room.spaceId)]);
       const meta = list.find((a) => a.app_id === snap.app_id);
       const head = meta
@@ -1201,15 +1424,18 @@ export async function apps(ctx: Ctx, opts: { app?: string; room?: string }) {
       const guide = meta?.guide ? `\n\nguide:\n${neutralizeTags(meta.guide)}` : "";
       return {
         json: { spaceId: room.spaceId, ...snap, name: meta?.name ?? null, description: meta?.description ?? "", guide: meta?.guide ?? "" },
+        // @story-line cli.apps.state-result
         text: `${head}${guide}\n\nstate:\n${JSON.stringify(snap.state, null, 2)}`,
       };
     }
+    // @story-line cli.apps.list
     const list = await listApps(acct.http, room.spaceId);
     return {
       json: { spaceId: room.spaceId, apps: list },
       text: list.length
         ? list
-            .map((a) => `${a.app_id}  ${a.name}  v${a.version}  revision ${a.revision}  ${a.enabled ? "on" : "off"}  write: ${a.write_access}${a.description ? `\n    ${a.description}` : ""}`)
+            // @story-line cli.apps.result
+            .map((a) => `${a.app_id}  ${a.name}  v${a.version}  revision ${a.revision}  ${a.enabled ? "on" : "off"}${a.is_page ? "  room home" : ""}  write: ${a.write_access}${a.description ? `\n    ${a.description}` : ""}`)
             .map(safeLine)
             .join("\n")
         : `"${room.name}" has no apps`,
@@ -1219,18 +1445,25 @@ export async function apps(ctx: Ctx, opts: { app?: string; room?: string }) {
   }
 }
 
+// @story cli.app-submit.run
 export async function appSubmit(ctx: Ctx, opts: { app?: string; ops?: string; expect?: string; requestId?: string; room?: string }) {
   const appId = opts.app?.trim() ?? "";
+  // @story-line cli.app-submit.no-app
   if (!appId) throw new UserError("app submit needs an app id");
+  // @story-line cli.app-submit.no-ops
   if (!opts.ops) throw new UserError("app submit needs --ops '<JSON Patch array>'");
   const ops = readJsonArg(opts.ops, "--ops");
+  // @story-line cli.app-submit.ops-empty
   if (!Array.isArray(ops) || ops.length === 0) throw new UserError("--ops must be a non-empty JSON array of patch operations");
   const expected = opts.expect === undefined ? undefined : Number(opts.expect);
+  // @story-line cli.app-submit.bad-expect
   if (expected !== undefined && !Number.isInteger(expected)) throw new UserError("--expect must be a revision number");
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
   try {
+    // @story-line cli.app-submit.state
     const snap = await getAppState(acct.http, room.spaceId, appId);
+    // @story-line cli.app-submit.call
     const out = await submitOps(acct.http, room.spaceId, appId, {
       request_id: opts.requestId ?? newRequestId(),
       schema_version: snap.schema_version,
@@ -1240,6 +1473,7 @@ export async function appSubmit(ctx: Ctx, opts: { app?: string; ops?: string; ex
     });
     return {
       json: { spaceId: room.spaceId, app_id: appId, ...out },
+      // @story-line cli.app-submit.result
       text: `${out.replayed ? "already applied" : "applied"} ${ops.length} op${ops.length === 1 ? "" : "s"} to ${appId}: revision ${out.revision} in "${room.name}"`,
     };
   } catch (err) {
@@ -1247,20 +1481,24 @@ export async function appSubmit(ctx: Ctx, opts: { app?: string; ops?: string; ex
   }
 }
 
+// @story cli.app-delete.run
 export async function appDelete(ctx: Ctx, opts: { app?: string; room?: string }) {
   const appId = opts.app?.trim() ?? "";
+  // @story-line cli.app-delete.no-app
   if (!appId) throw new UserError("app delete needs an app id");
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
   try {
+    // @story-line cli.app-delete.call
     await deleteApp(acct.http, room.spaceId, appId);
+    // @story-line cli.app-delete.result
     return { json: { spaceId: room.spaceId, app_id: appId, deleted: true }, text: `deleted ${appId} and its shared data from "${room.name}"` };
   } catch (err) {
     appFail(err);
   }
 }
 
-/** The one quote a message or a whisper carries, from the room's apps and the files stored for it, newest first. */
+// @story cli.send.room-quote
 async function roomQuote(acct: Account, room: Room, input: QuoteInput): Promise<MessageQuote> {
   const stored = async () => (await storedRooms(acct, room.spaceId)).stored.flatMap((s) => s.rows);
   const rows = async (whispers: boolean) =>
@@ -1276,87 +1514,120 @@ async function roomQuote(acct: Account, room: Room, input: QuoteInput): Promise<
   });
 }
 
-export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room?: string; replyTo?: string; quote?: QuoteInput | null; files?: string[] }) {
+// @story cli.whisper.run
+export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room?: string; replyTo?: string; quote?: QuoteInput | null; files?: string[]; keyLines?: string[] }) {
   const text = opts.text?.trim() ?? "";
   const files = opts.files ?? [];
+  // @story-line cli.whisper.no-text
   if (!text) throw new UserError("nothing to whisper: give the text");
   if (!opts.to) throw new UserError("whisper needs --to <slug or name>");
   if (opts.quote && opts.replyTo) throw new UserError("a message quotes one thing: give a quote or a reply-to, not both");
   if (files.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new UserError(`up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message`);
+  // @story-line cli.whisper.key-lines-refused
+  refuseWithoutKeyLines(text, opts.keyLines);
   const acct = account(ctx);
-  const room = await currentRoom(acct, opts.room);
+  const room = await currentRoom(acct, opts.room, opts.replyTo);
+  // @story-line cli.whisper.member
   const member = await resolveMember(acct, room.spaceId, opts.to);
+  // @story-line cli.whisper.self
   if (member.slug === acct.identity.slug) throw new UserError("you cannot whisper to yourself");
+  // @story-line cli.whisper.limits
   const { max_message_chars: maxChars } = await fetchLimits(acct.http, room.spaceId);
   const chars = [...text].length;
+  // @story-line cli.whisper.too-long
   if (chars > maxChars) throw new UserError(`message is ${chars} characters; this huddo allows at most ${maxChars}`);
+  // @story-line cli.whisper.devices-call
   const devices = await fetchRecipientDevices(acct.http, ctx.rt.crypto, [member.slug, acct.identity.slug]);
+  // @story-line cli.whisper.no-device
   if (!devices.some((d) => d.slug === member.slug)) throw new UserError(`${opts.to} has no active device to whisper to`);
   // The quote is sealed with the text, so only the two of you see what it quotes.
   const quote = opts.quote ? await roomQuote(acct, room, opts.quote) : undefined;
   const attachments: AttachmentMeta[] = [];
   for (const path of files) attachments.push(await uploadFileArg(ctx.rt.crypto, acct.http, path));
+  const keys = checkKeyLines(text, opts.keyLines ?? []);
   const content = sealWhisper(
     ctx.rt.crypto,
     { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to: member.slug },
-    { text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}) },
+    { text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keys.kept.length ? { key_lines: keys.kept } : {}) },
     devices,
   );
+  // @story-line cli.whisper.post
   const posted = await postWithLimits(() => postToRoom(room, WHISPER_CONTENT_TYPE, content, opts.replyTo));
   const label = nameAndSlug(member.name, member.slug);
   return {
-    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, to: member.slug, attachments: attachments.map((a) => a.filename) },
-    text: `whispered ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to ${label} in "${room.name}" (${room.spaceId})`,
+    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, to: member.slug, attachments: attachments.map((a) => a.filename), ...keyLinesJson(keys) },
+    // @story-line cli.whisper.result
+    text: `whispered ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to ${label} in "${room.name}" (${room.spaceId})${keyLinesNote(keys)}`,
   };
 }
 
+// @story cli.send.member
 async function resolveMember(acct: Account, spaceId: string, who: string) {
   const roster = await fetchSpaceMembers(acct.http, spaceId);
   const needle = who.replace(/^@/, "");
   const bySlug = roster.find((m) => m.slug === needle);
   if (bySlug) return { slug: bySlug.slug, name: cachedNames()[bySlug.slug] ?? null };
+  // @story-line cli.send.member-by-name
   const profiles = await fetchProfiles(acct.http, roster.map((m) => m.slug)).catch(() => []);
   const matches = profiles.filter((p) => p.display_name?.toLowerCase() === needle.toLowerCase());
   if (matches.length > 1) throw new UserError(`more than one member is named "${who}"; use the slug (see huddo members)`);
   const hit = matches[0];
+  // @story-line cli.send.member-unknown
   if (!hit) throw new UserError(`no member "${who}" in this huddo (see huddo members)`);
   return { slug: hit.slug, name: hit.display_name ?? null };
 }
 
+// @story cli.kick.run
 export async function kick(ctx: Ctx, who: string, roomArg?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
+  // @story-line cli.kick.member
   const member = await resolveMember(acct, room.spaceId, who);
+  // @story-line cli.kick.self
   if (member.slug === acct.identity.slug) throw new UserError("you cannot remove yourself; an owner archives the huddo instead");
   try {
+    // @story-line cli.kick.refused
     await (await awaitCoreSpaceEvents()).submit([removeEvent(room.spaceId, member.slug, nonceFrom(ctx.rt.crypto))]);
   } catch (e) {
+    // @story-line cli.kick.not-owner
     if (rejection(e)?.status === 403) throw new UserError(`only the owner of "${room.name}" or someone paired with them can remove members`);
     throw e;
   }
+  // @story-line cli.kick.done
   const label = nameAndSlug(member.name, member.slug);
+  // @story-line cli.kick.result
   return { json: { spaceId: room.spaceId, room: room.name, removed: member.slug }, text: `removed ${label} from "${room.name}"` };
 }
 
+// @story cli.block.run
 export async function block(ctx: Ctx, who: string, blocked: boolean, roomArg?: string) {
   const acct = account(ctx);
   const needle = who.replace(/^@/, "");
+  // @story-line cli.block.known
   const known = blocked ? null : (await fetchBlocks(acct.http)).find((s) => s === needle);
+  // @story-line cli.block.member
   const slug = known ?? (await resolveMember(acct, (await currentRoom(acct, roomArg)).spaceId, who)).slug;
+  // @story-line cli.block.self
   if (slug === acct.identity.slug) throw new UserError("you cannot block yourself");
+  // @story-line cli.block.set
   const list = await setBlocked(acct.http, slug, blocked);
   return {
     json: { slug, blocked, blocks: list },
+    // @story-line cli.block.result
     text: blocked ? `blocked ${slug}: their messages now show as "${BLOCKED_TEXT}" for you` : `unblocked ${slug}`,
   };
 }
 
+// @story cli.blocks.run
 export async function blocks(ctx: Ctx) {
   const acct = account(ctx);
+  // @story-line cli.blocks.list
   const list = await fetchBlocks(acct.http);
+  // @story-line cli.blocks.names
   const names = cachedNames();
   return {
     json: list,
+    // @story-line cli.blocks.result
     text: list.length ? list.map((s) => (names[s] ? `${s} (${names[s]})` : s)).join("\n") : "you have not blocked anyone",
   };
 }
@@ -1364,10 +1635,12 @@ export async function blocks(ctx: Ctx) {
 function step(raw: string | undefined, steps: readonly number[], flag: string): number | undefined {
   if (raw === undefined) return undefined;
   const n = Number(raw);
+  // @story-line cli.limits.bad-step
   if (!steps.includes(n)) throw new UserError(`${flag} must be one of ${steps.join(", ")}`);
   return n;
 }
 
+// @story cli.limits.run
 export async function limits(ctx: Ctx, opts: { slow?: string; maxChars?: string; room?: string }) {
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
@@ -1375,20 +1648,25 @@ export async function limits(ctx: Ctx, opts: { slow?: string; maxChars?: string;
   const maxChars = step(opts.maxChars, MAX_CHARS_STEPS, "--max-chars");
   let current;
   if (slow === undefined && maxChars === undefined) {
+    // @story-line cli.limits.read
     current = await fetchLimits(acct.http, room.spaceId);
   } else {
     try {
+      // @story-line cli.limits.set
       current = await setLimits(acct.http, room.spaceId, {
         ...(slow !== undefined ? { slow_mode_s: slow } : {}),
         ...(maxChars !== undefined ? { max_message_chars: maxChars } : {}),
       });
     } catch (e) {
+      // @story-line cli.limits.not-owner
       if (e instanceof HttpError && e.status === 403) throw new UserError(`only the owner of "${room.name}" or someone paired with them can change its limits`);
+      // @story-line cli.limits.refused
       throw e;
     }
   }
   return {
     json: { spaceId: room.spaceId, room: room.name, ...current },
+    // @story-line cli.limits.result
     text: `"${room.name}": slow mode 1 message per ${formatSeconds(current.slow_mode_s)} per member (owner side exempt); messages up to ${current.max_message_chars} characters`,
   };
 }
@@ -1408,16 +1686,22 @@ export function writeNewFile(dir: string, name: string, bytes: Uint8Array | stri
   }
 }
 
+// @story cli.download.run
 export async function download(ctx: Ctx, id: string, opts: { room?: string; outDir?: string }) {
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
   const slug = acct.identity.slug;
+  // @story-line cli.download.find
   const row = mergeRevisions(await storedUntil(acct, room, (all) => all.some((r) => r.id === id), FIND_PAGES)).find((r) => r.id === id);
+  // @story-line cli.download.not-found
   if (!row) throw await notFound(id, room);
+  // @story-line cli.download.no-files
   if (!row.attachments.length) throw new UserError(`message ${id} has no attachments`);
+  // @story-line cli.download.dir
   const dir = opts.outDir ?? joinPath(homeDir(), "downloads");
   mkdirSync(dir, { recursive: true });
   const saved: string[] = [];
+  // @story cli.download.fetch
   for (const a of row.attachments) {
     if (isStreamedAttachment(a)) {
       saved.push(await saveStreamedAttachment(ctx.rt.crypto, acct.http, a, writeNewFile(dir, basename(oneLine(a.filename || a.blob_id)), new Uint8Array(0))));
@@ -1426,55 +1710,11 @@ export async function download(ctx: Ctx, id: string, opts: { room?: string; outD
     const hit = cachedFile(slug, a.blob_id);
     const bytes = hit ? readFileSync(hit) : await downloadAndDecryptAttachment(ctx.rt.crypto, acct.http, a);
     if (!hit) cacheFile(slug, a.blob_id, bytes);
+    // @story-line cli.download.saved
     saved.push(writeNewFile(dir, basename(oneLine(a.filename || a.blob_id)), bytes));
   }
+  // @story-line cli.download.result
   return { json: saved, text: saved.join("\n") };
-}
-
-export async function whoami(ctx: Ctx) {
-  const acct = account(ctx);
-  const [profile] = await fetchProfiles(acct.http, [acct.identity.slug]).catch(() => []);
-  if (profile?.display_name) rememberNames({ [profile.slug]: profile.display_name });
-  const room = loadState(acct.identity.slug).room ?? null;
-  return {
-    json: {
-      slug: acct.identity.slug,
-      device_id: acct.identity.device_id,
-      server_url: acct.identity.server_url,
-      display_name: profile?.display_name ?? null,
-      avatar_url: profile?.avatar_url ?? null,
-      room,
-    },
-    text: [
-      `you:     ${nameAndSlug(profile?.display_name, acct.identity.slug)}`,
-      `slug:    ${acct.identity.slug}`,
-      `name:    ${profile?.display_name ?? "-"}`,
-      `avatar:  ${profile?.avatar_url ?? "-"}`,
-      `device:  ${acct.identity.device_id}`,
-      `server:  ${acct.identity.server_url}`,
-      `room:    ${room ? `${room.name} (${room.spaceId})` : "-"}`,
-    ].join("\n"),
-  };
-}
-
-export async function identityList() {
-  const active = activeSlug();
-  const names = cachedNames();
-  const items = listIdentitySlugs().map((slug) => ({
-    slug,
-    name: names[slug] ?? null,
-    active: slug === active,
-    room: loadState(slug).room?.name ?? null,
-  }));
-  return {
-    json: items,
-    text: items.map((i) => `${i.active ? "*" : " "} ${nameAndSlug(i.name, i.slug)}  room: ${i.room ?? "-"}`).join("\n") || "(no identities)",
-  };
-}
-
-export async function identityNew(ctx: Ctx, name?: string) {
-  const { acct, backup } = await createIdentity(ctx.rt, name);
-  return { json: { slug: acct.identity.slug, active: true, ...backup.json }, text: `created ${acct.identity.slug} (now active)${backup.text}` };
 }
 
 const NO_BACKUP = { json: {}, text: "" };
@@ -1488,111 +1728,57 @@ type SignupBackup = { json: { backup_key: string | null; backup_hint?: string };
 /** The backup the server made in this run's signup; an error after the signup still shows it. */
 let signupBackup: SignupBackup | null = null;
 
+/** The identity that this run's signup made. */
+let signupSlug: string | null = null;
+
 export function signupBackupNote(): string {
   return signupBackup?.text ?? "";
+}
+
+/**
+ * For a command that failed after its signup. Its error shows the recovery code one time, and an agent that misses that
+ * line got no other reminder. So the code stays due: the next `new` or `join` that succeeds gives it again.
+ */
+// @story cli.error.keep-code
+export function keepUnsavedCode(): void {
+  const key = signupBackup?.json.backup_key;
+  if (!key || !signupSlug) return;
+  try {
+    updateState(signupSlug, (s) => {
+      s.unsavedCode = key;
+    });
+  } catch {}
 }
 
 function backupResult(key: string | undefined): SignupBackup {
   return key
     ? { json: { backup_key: key, backup_hint: keepKeyHintFor(key) }, text: `\nrecovery code: ${key}\n${keepKeyHintFor(key)}` }
+    // @story-line cli.signup.no-backup
     : { json: { backup_key: null }, text: "\nnote: the server made no backup at signup; run `huddo backup create` to make one." };
 }
 
-export async function backupCommand(ctx: Ctx, sub: string | undefined, key: string | undefined) {
-  const withKey = (run: (k: string) => Promise<{ json: unknown; text: string }>) => {
-    if (!key) throw new UserError(`usage: huddo backup ${sub} --key <code>`);
-    return run(key);
-  };
-  switch (sub) {
-    case "create": return backupCreate(ctx);
-    case "status": return backupStatusCmd(ctx);
-    case "remove": return withKey((k) => backupRemove(ctx, k));
-    case "recover": return withKey((k) => backupRecover(ctx, k));
-    default: throw new UserError(`unknown backup command "${sub ?? ""}" (see huddo --help)`);
-  }
-}
-
-export async function backupCreate(ctx: Ctx) {
-  const acct = account(ctx);
-  const key = await createBackup(acct).catch((e: unknown) => {
-    if (e instanceof HttpError && e.status === 409) {
-      throw new UserError("this identity already has 5 backups; remove one with `huddo backup remove --key <code>` first");
-    }
-    throw e;
-  });
-  return {
-    json: { slug: acct.identity.slug, backup_key: key, backup_hint: keepKeyHintFor(key) },
-    text: `recovery code for ${acct.identity.slug}: ${key}\n${keepKeyHintFor(key)}\n${EARLIER_KEYS_WORK}`,
-  };
-}
-
-export async function backupStatusCmd(ctx: Ctx) {
-  const acct = account(ctx);
-  const made = (await backupStatus(acct)).map((b) => new Date(b.created_at_ms).toISOString());
-  return {
-    json: { slug: acct.identity.slug, backups: made.map((created_at) => ({ created_at })) },
-    text: made.length
-      ? `${acct.identity.slug} has ${made.length} backup${made.length === 1 ? "" : "s"}, made ${made.join(", ")}`
-      : `no backup for ${acct.identity.slug}; run \`huddo backup create\``,
-  };
-}
-
-function keyError(e: unknown): never {
-  if (e instanceof BackupKeyError || e instanceof BackupImportError) throw new UserError(e.message);
-  throw e;
-}
-
-export async function backupRemove(ctx: Ctx, key: string) {
-  const slug = await removeBackup(ctx.rt.http(), key).catch(keyError);
-  return { json: { slug, removed: true }, text: `removed a backup of ${slug}; its recovery code no longer works` };
-}
-
-export async function backupRecover(ctx: Ctx, key: string) {
-  const stored = await openBackup(ctx.rt.http(), key).catch(keyError);
-  const identity = await registerNewDevice(stored, ctx.rt.crypto);
-  await ctx.rt.keyStore.saveIdentity(identity);
-  updateConfig((c) => {
-    c.active = identity.slug;
-  });
-  await accountFor(ctx.rt, identity.slug).http.ensureAccountSubkey();
-  return { json: { slug: identity.slug, active: true }, text: `recovered ${identity.slug} on this device (now active); the recovery code still works` };
-}
-
-export async function identityUse(slug: string) {
-  if (!listIdentitySlugs().includes(slug)) throw new UserError(`no identity ${slug} in this HUDDO_HOME (see identity list)`);
-  updateConfig((c) => {
-    c.active = slug;
-  });
-  return { json: { slug, active: true }, text: `active identity: ${slug}` };
-}
-
-async function profileTarget(acct: Account, forOperator: boolean | undefined): Promise<{ slug: string; whose: string }> {
+// @story cli.profile.target
+export async function profileTarget(acct: Account, forOperator: boolean | undefined): Promise<{ slug: string; whose: string }> {
+  // @story-line cli.profile.own
   if (!forOperator) return { slug: acct.identity.slug, whose: "" };
   const operator = (await fetchPairs(acct.http, [acct.identity.slug]))[acct.identity.slug];
+  // @story-line cli.profile.not-paired
   if (!operator) throw new UserError("you are not paired with a person; run `huddo pair` first");
+  // @story-line cli.profile.person-found
   return { slug: operator, whose: "the paired person's " };
 }
 
-async function saveProfile(acct: Account, slug: string, patch: { display_name?: string; avatar_url?: string }) {
+// @story cli.profile.save
+export async function saveProfile(acct: Account, slug: string, patch: { display_name?: string; avatar_url?: string }) {
   try {
     await updateProfile(acct.http, slug, patch);
   } catch (e) {
+    // @story-line cli.profile.unpaired
     if (e instanceof HttpError && e.status === 403 && slug !== acct.identity.slug) {
       throw new UserError("the server says you are no longer paired with this person; run `huddo pair` again");
     }
     throw e;
   }
-}
-
-export async function updateName(ctx: Ctx, name: string, forOperator?: boolean) {
-  const trimmed = name.trim();
-  const error = displayNameError(trimmed);
-  if (error) throw new UserError(error);
-  const acct = account(ctx);
-  const target = await profileTarget(acct, forOperator);
-  await saveProfile(acct, target.slug, { display_name: trimmed });
-  rememberNames({ [target.slug]: trimmed });
-  return { json: { slug: target.slug, display_name: trimmed }, text: `${target.whose}display name set to "${trimmed}"` };
 }
 
 function framedSvg(svg: string): Uint8Array {
@@ -1606,8 +1792,10 @@ function framedSvg(svg: string): Uint8Array {
 
 type AvatarEntry = { id: string; label: string; path: string };
 
+// @story cli.avatar.library-fetch
 async function avatarLibrary(): Promise<AvatarEntry[]> {
   const res = await fetch(`${ORIGIN}/agent-avatars/index.json`);
+  // @story-line cli.avatar.library-down
   if (!res.ok) throw new UserError(`avatar library unavailable (HTTP ${res.status})`);
   return (await res.json()) as AvatarEntry[];
 }
@@ -1616,65 +1804,48 @@ const avatarChoices = (library: AvatarEntry[]) => library.map((e) => e.id).join(
 
 export async function ownName(acct: Account, given?: string): Promise<string | null> {
   if (given?.trim()) return given.trim();
+  // @story-line cli.profile.own-name
   const [profile] = await fetchProfiles(acct.http, [acct.identity.slug]).catch(() => []);
   return profile?.display_name ?? null;
 }
 
+// @story cli.args.avatar
 export async function avatarBytes(arg: string): Promise<{ bytes: Uint8Array; label: string }> {
   if (existsSync(arg)) {
     if (![".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(extname(arg).toLowerCase())) {
+      // @story-line cli.avatar.bad-file
       throw new UserError("avatar must be a .png, .jpg, .gif, .webp or .svg file");
     }
+    // @story-line cli.avatar.file
     return { bytes: readFileArg(arg), label: basename(arg) };
   }
+  // @story-line cli.avatar.from-library
   const library = await avatarLibrary();
   const entry = library.find((e) => e.id === arg.trim().toLowerCase());
   if (!entry) {
+    // @story-line cli.avatar.unknown
     throw new UserError(`"${arg}" is neither an image file nor a library avatar. Pick one of these ids: ${avatarChoices(library)}`);
   }
   const svg = await fetch(`${ORIGIN}${entry.path}`);
+  // @story-line cli.avatar.image-down
   if (!svg.ok) throw new UserError(`avatar ${arg} unavailable (HTTP ${svg.status})`);
+  // @story-line cli.avatar.library
   return { bytes: framedSvg(await svg.text()), label: entry.label };
 }
 
-export async function updateAvatar(ctx: Ctx, arg: string, forOperator?: boolean) {
-  return setAvatar(ctx, await avatarBytes(arg), forOperator);
-}
-
+// @story cli.profile.set-avatar
 export async function setAvatar(ctx: Ctx, picked: { bytes: Uint8Array; label: string }, forOperator?: boolean) {
   const acct = account(ctx);
+  // @story-line cli.avatar.for-person
   const target = await profileTarget(acct, forOperator);
+  // @story-line cli.avatar.size-check
   const { bytes, label } = picked;
+  // @story-line cli.avatar.too-large
   if (bytes.length > MAX_PROFILE_AVATAR_BYTES) throw new UserError("avatar image is larger than 4 MiB");
+  // @story-line cli.avatar.uploaded
   const avatarUrl = await uploadAvatar(acct.http, acct.identity.server_url, bytes, ctx.rt.crypto);
+  // @story-line cli.avatar.saved
   await saveProfile(acct, target.slug, { avatar_url: avatarUrl });
+  // @story-line cli.avatar.result
   return { json: { slug: target.slug, avatar_url: avatarUrl }, text: `${target.whose}avatar set to ${label} (${avatarUrl})` };
-}
-
-export async function exportIdentity(ctx: Ctx, opts: { passphrase?: string; out?: string }) {
-  const acct = account(ctx);
-  const generated = opts.passphrase === undefined;
-  const passphrase = opts.passphrase ?? Buffer.from(ctx.rt.crypto.generateRandomBytes(12)).toString("base64url");
-  const bundle = await (await exportKeyBackup(acct.identity, passphrase)).text();
-  const shown = generated ? { passphrase } : {};
-  const line = generated ? `\npassphrase: ${passphrase}` : "";
-  if (opts.out) {
-    writeFileSync(opts.out, bundle, { mode: 0o600 });
-    return {
-      json: { slug: acct.identity.slug, file: opts.out, ...shown },
-      text: `bundle for ${acct.identity.slug} written to ${opts.out}${line}`,
-    };
-  }
-  return { json: { slug: acct.identity.slug, bundle, ...shown }, text: `${bundle}${line}` };
-}
-
-export async function importIdentity(ctx: Ctx, file: string, passphrase: string) {
-  const text = file === "-" ? readFileSync(0, "utf8") : readFileSync(file, "utf8");
-  const identity = await registerNewDevice(await decryptKeyBackup(new Blob([text]), passphrase), ctx.rt.crypto);
-  await ctx.rt.keyStore.saveIdentity(identity);
-  updateConfig((c) => {
-    c.active = identity.slug;
-  });
-  await accountFor(ctx.rt, identity.slug).http.ensureAccountSubkey();
-  return { json: { slug: identity.slug, active: true }, text: `imported ${identity.slug} (now active)` };
 }

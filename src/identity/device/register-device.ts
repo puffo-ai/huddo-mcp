@@ -2,6 +2,7 @@ import type { CryptoOps } from "../../http/types";
 import { createDeviceCert } from "../certs/device";
 import type { StoredIdentity } from "../primitives/keystore";
 
+// @story cli.device.register
 export async function registerNewDevice(
   identity: StoredIdentity,
   crypto: CryptoOps,

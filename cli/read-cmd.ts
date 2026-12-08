@@ -14,6 +14,7 @@ import {
   storedUntil,
   UserError,
   withPairs,
+  withQuoteApps,
   withReactions,
   type Ctx,
   type MessageBatch,
@@ -21,6 +22,7 @@ import {
 import { pageHint, readCall, unreadHeader } from "./read-hints";
 import { fetchAfter, fetchMembershipChanges, markReadUpTo, serverRooms, type MembershipChange, type RoomUnread } from "./read-state";
 import { HISTORY_PAGE, neutralizeTags, rowFromEnvelope, type Row } from "./rows";
+import { notMember } from "./room-failure";
 import { hideUnsent, loadMeta, storedRows } from "./store";
 import type { PuffoHttpClient } from "../src/http/client";
 
@@ -87,6 +89,7 @@ function fillTimes(items: Item[]): void {
 }
 
 /** The rows after `since`, oldest first, until more than `cap` are unread or the room ends. */
+// @story cli.read.history
 async function rowsAfter(http: PuffoHttpClient, room: Room, since: number, self: string, cap: number) {
   const items: Item[] = [];
   let after = since;
@@ -115,6 +118,7 @@ function lastWithId(items: Item[]): Item | undefined {
   return [...items].reverse().find((i) => i.id);
 }
 
+// @story cli.read.limit-range
 function limitOf(limit: number | undefined, fallback: number): number {
   if (limit === undefined) return fallback;
   if (limit < 1 || limit > READ_MAX) throw new UserError(`--limit must be between 1 and ${READ_MAX}`);
@@ -126,11 +130,12 @@ function tagNew(rows: Row[], readSeq: number | undefined, self: string): Row[] {
   return rows.map((r) => (r.seq > readSeq && r.sender !== self ? { ...r, new: true } : r));
 }
 
+// @story cli.read.details
 async function finish(ctx: Ctx, room: Room, shown: Row[], extra: Pick<MessageBatch, "header" | "hint">): Promise<MessageBatch> {
   const acct = account(ctx);
   const rows = hideUnsent(shown, await storedRows(room.channelId));
   const names = await resolveNames(acct, rows);
-  return withPairs(acct, await attachParents(acct, { groups: [{ room, rows }], names, ...extra }));
+  return withQuoteApps(acct, await withPairs(acct, await attachParents(acct, { groups: [{ room, rows }], names, ...extra })));
 }
 
 async function page(ctx: Ctx, room: Room, opts: { limit?: number; before?: number; after?: number }): Promise<MessageBatch> {
@@ -144,6 +149,7 @@ async function page(ctx: Ctx, room: Room, opts: { limit?: number; before?: numbe
     (rows) => (opts.after !== undefined ? rows.some((r) => r.seq <= opts.after!) : pageRows(rows, limits).length >= limits.limit),
     Infinity,
     failures,
+  // @story-line cli.read.page-offline
   ).catch(offline);
   const messages = pageRows(stored, limits);
   const position = await serverRooms(acct.http, slug).then((rooms) => rooms.find((r) => r.channelId === room.channelId), () => undefined);
@@ -151,16 +157,21 @@ async function page(ctx: Ctx, room: Room, opts: { limit?: number; before?: numbe
   const from = messages[0]?.sentAt ?? 0;
   const until = messages.at(-1)?.sentAt ?? 0;
   const rows = await withReactions(acct, room, mergeByTime(messages, events.rows.filter((r) => r.sentAt >= from && r.sentAt <= until)));
+  // @story-line cli.read.page-partial
   if (failures.length) {
     const batch = await finish(ctx, room, rows, { hint: "partial: stored messages only, which may be out of date" });
     throw new ReadFailed(`could not reach the server for "${room.name}": ${errorText(failures[0])}`, batch, failures[0]);
   }
+  // @story-line cli.read.page-hint
   const hint = pageHint(room.spaceId, messages, stored, (await loadMeta(room.channelId)).complete);
+  // @story-line cli.read.page-return
   return finish(ctx, room, tagNew(rows, position?.since, slug), { hint });
 }
 
+// @story cli.read.partial
 async function partial(ctx: Ctx, room: Room, e: unknown): Promise<never> {
   const stored = (await storedRows(room.channelId).catch(() => [])).slice(-20);
+  // @story-line cli.read.nothing-stored
   if (!stored.length) offline(e);
   const batch = await finish(ctx, room, stored, { hint: "partial: stored messages only, which may be out of date" });
   throw new ReadFailed(`could not reach the server for "${room.name}": ${errorText(e)}; nothing was marked read`, batch, e);
@@ -169,17 +180,23 @@ async function partial(ctx: Ctx, room: Room, e: unknown): Promise<never> {
 export async function read(ctx: Ctx, opts: { room?: string; limit?: number; before?: number; after?: number }): Promise<MessageBatch> {
   const acct = account(ctx);
   const slug = acct.identity.slug;
+  // @story-line cli.read.room-offline
   const room = await currentRoom(acct, opts.room).catch(offline);
+  // @story-line cli.read.page-mode
   if (opts.before !== undefined || opts.after !== undefined) return page(ctx, room, opts);
+  // @story-line cli.read.unread-mode
   const cap = limitOf(opts.limit, READ_MAX);
   let position: RoomUnread | undefined;
   let fetched: Awaited<ReturnType<typeof rowsAfter>>;
+  // @story cli.read.fetch
   try {
     position = (await serverRooms(acct.http, slug)).find((r) => r.channelId === room.channelId);
     fetched = position ? await rowsAfter(acct.http, room, position.since, slug, cap) : { items: [], complete: true };
+  // @story-line cli.read.fetch-failed
   } catch (e) {
     return partial(ctx, room, e);
   }
+  if (!position) throw notMember(room);
   const { items, complete } = fetched;
   let taken = 0;
   let cutAt = items.length;
@@ -207,15 +224,18 @@ export async function read(ctx: Ctx, opts: { room?: string; limit?: number; befo
     rows = mergeByTime(shown, notes);
   }
   let earlier: Row[] = [];
+  // @story cli.read.limit-fill
   if (opts.limit !== undefined && taken < cap) {
     const fill = cap - taken;
     const history = await storedUntil(acct, room, (stored) => stored.filter((r) => r.seq <= since).length >= fill, Infinity, []).catch(() => []);
     earlier = pageRows(history, { before: since + 1, limit: fill });
+    // @story-line cli.read.fill-rows
     rows = [...earlier, ...rows];
   }
   rows = await withReactions(acct, room, rows);
   const header = left ? unreadHeader(room.spaceId, taken, left, returned[0]!.seq, returned[returned.length - 1]!.seq) : undefined;
   const listed = [...earlier, ...shown];
+  // @story cli.read.no-unread
   const hint = !taken && opts.limit === undefined
     ? `no unread messages in ${room.name}; to see earlier messages, run ${readCall(room.spaceId, { limit: "<N>" })}`
     : listed.length
@@ -224,10 +244,14 @@ export async function read(ctx: Ctx, opts: { room?: string; limit?: number; befo
   const batch = await finish(ctx, room, rows, { header, hint });
   ackRows(acct.http, shown, slug);
   const to = lastWithId(returned);
+  // @story cli.read.mark-read
   if (to) {
+    // @story-line cli.read.marked
     await markReadUpTo(room.channelId, to.seq, to.id).catch((e: unknown) => {
+      // @story-line cli.read.mark-failed
       throw new ReadFailed(`could not save the read position for "${room.name}": ${errorText(e)}; nothing was marked read`, batch, e);
     });
   }
+  // @story-line cli.read.returned
   return batch;
 }

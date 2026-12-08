@@ -35,6 +35,7 @@ export async function postSubkeyCertificate(
       signal: ctrl.signal,
     });
   } catch (error) {
+    // @story cli.session.subkey-timeout
     if (ctrl.signal.aborted) {
       throw new HttpTimeoutError("POST", "/devices/subkeys", timeoutMs);
     }
@@ -84,6 +85,7 @@ export function coordinateRotation(
   return promise;
 }
 
+// @story cli.session.subkey-request
 export async function mintAndPostSubkey(opts: {
   identity: StoredIdentity;
   crypto: CryptoOps;
@@ -127,6 +129,7 @@ export async function mintAndPostSubkey(opts: {
     ),
   });
 
+  // @story-line cli.session.subkey-refused
   if (!resp.ok) {
     const text = await resp.text();
     throw new HttpError(resp.status, text);
@@ -170,6 +173,7 @@ export async function retryOnRotationRace<T>(
     try {
       return await fn();
     } catch (e) {
+      // @story-line cli.session.subkey-race-retry
       if (!isRotationRaceError(e)) throw e;
       lastErr = e;
     }

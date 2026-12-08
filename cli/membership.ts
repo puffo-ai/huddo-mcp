@@ -118,6 +118,7 @@ async function fetchPairs(http: Getter, room: Room, since = 0) {
   return { rows: pairs.map(pairRow), cursor: pairs.reduce((max, p) => Math.max(max, p.at), since) };
 }
 
+// @story cli.read.system-rows
 export async function fetchSystemRows(
   http: Getter,
   room: Room,

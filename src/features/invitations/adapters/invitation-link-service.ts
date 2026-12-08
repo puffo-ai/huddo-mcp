@@ -1,5 +1,6 @@
 import type { PuffoHttpClient } from "../../../http/client";
 import { HttpError, type CryptoOps } from "../../../http/types";
+import { signedNow } from "../../../shared/server-clock";
 import {
   generateEventNonce,
   generateEventUuid,
@@ -69,7 +70,7 @@ export async function createInviteLink(
     max_uses: params.maxUses,
     expires_at: params.expiresAt,
     invite_public_key: material.publicKeyBase64url,
-    created_at: Date.now(),
+    created_at: await signedNow(http),
     nonce: generateEventNonce(crypto),
   };
   const event = await signInviteEvent(
@@ -108,7 +109,11 @@ export async function lookupInviteLink(
  * the request rather than the link, 408 (timed out) and 429 (too many requests).
  */
 export function isDeadInviteLink(err: unknown): boolean {
-  return err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+  return err instanceof HttpError && isDeadLinkStatus(err.status);
+}
+
+export function isDeadLinkStatus(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 export async function loadInviteShowcaseMessages(
@@ -141,7 +146,7 @@ export async function redeemInviteLink(
     redeemer_slug: signer.slug,
     redeemer_device_id: signer.deviceId,
     redeemer_subkey_id: signer.subkeyId,
-    redeemed_at: Date.now(),
+    redeemed_at: await signedNow(http),
     nonce: generateEventNonce(crypto),
   };
   const event = await signInviteEvent(
@@ -160,6 +165,7 @@ export async function redeemInviteLink(
   return response;
 }
 
+// @story cli.invite.revoke-request
 export async function revokeInviteLink(
   http: PuffoHttpClient,
   crypto: CryptoOps,
@@ -170,7 +176,7 @@ export async function revokeInviteLink(
   const payload: RevokeInviteCapabilityPayload = {
     invite_id: params.inviteId,
     space_id: params.spaceId,
-    revoked_at: Date.now(),
+    revoked_at: await signedNow(http),
     nonce: generateEventNonce(crypto),
   };
   const event = await signInviteEvent(
@@ -189,6 +195,7 @@ export async function revokeInviteLink(
   return response;
 }
 
+// @story cli.invite.links
 export async function listInviteLinks(
   http: PuffoHttpClient,
   spaceId: string,

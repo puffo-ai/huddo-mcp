@@ -13,6 +13,7 @@ export async function fetchSpaces(
       avatar_url?: string;
       joined_at?: number;
       archived_at?: number | null;
+      role?: string;
     }[];
   }>("/spaces");
   return resp.spaces.map((s) => ({
@@ -22,6 +23,7 @@ export async function fetchSpaces(
     avatarUrl: s.avatar_url,
     ...(typeof s.joined_at === "number" ? { joinedAt: s.joined_at } : {}),
     ...(typeof s.archived_at === "number" ? { archivedAt: s.archived_at } : {}),
+    ...(typeof s.role === "string" ? { role: s.role } : {}),
   }));
 }
 

@@ -15,6 +15,8 @@ export interface AttachmentReference {
   chunk_size?: number;
   width?: number;
   height?: number;
+  /** A video's length in seconds, recorded by the sender's browser; see videoDuration. */
+  duration?: number;
   thumbnail?: AttachmentReference;
 }
 
@@ -39,6 +41,25 @@ export function isStreamedAttachment(meta: AttachmentReference): boolean {
 export function isAttachmentsContentType(contentType: string): boolean {
   return contentType === ATTACHMENT_CONTENT_TYPE;
 }
+
+/** The longest video length kept, in seconds (100 hours). A longer one is a broken file's or a stream's. */
+export const MAX_VIDEO_SECONDS = 100 * 60 * 60;
+
+/**
+ * A video's length in seconds, kept to the millisecond, when it can be shown: not NaN, not Infinity (a live stream), not
+ * 0, and not over MAX_VIDEO_SECONDS. Undefined otherwise, so no "0:00" is ever shown.
+ */
+export function videoDuration(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value > MAX_VIDEO_SECONDS) return undefined;
+  const seconds = Math.round(value * 1000) / 1000;
+  return seconds > 0 ? seconds : undefined;
+}
+
+/**
+ * The length a sender writes into a video's reference: whole seconds, at least 1. The signed message JSON takes no
+ * fractions (core's serialization refuses floats), so 4.5 would make the whole message fail to send.
+ */
+export const sentVideoDuration = (seconds: number): number => Math.max(1, Math.round(seconds));
 
 const isSide = (n: unknown): n is number => Number.isInteger(n) && (n as number) > 0 && (n as number) <= 65_535;
 
@@ -94,6 +115,8 @@ function parseReference(value: unknown): AttachmentReference | null {
     attachment.width = item.width;
     attachment.height = item.height;
   }
+  const duration = item.mime_type.startsWith("video/") ? videoDuration(item.duration) : undefined;
+  if (duration) attachment.duration = duration;
   return attachment;
 }
 

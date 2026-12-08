@@ -8,7 +8,9 @@ import type { CoreWhisperKeys } from "../../../application/runtime/core-whisper-
 import type { CoreHttpTransport } from "../../../http/core-transport-port";
 import { CoreRequestError } from "../../../http/types";
 import { fetchSenderEventChain } from "../../../message/recipients";
+import { clearBrowserFailure, reportBrowserFailure, storageLocked } from "./browser-support";
 import { startCoreClient, type CoreClient } from "./client";
+import { CORE_START_MS, startLimit, startWarm, type ClientHandlers, type Warm } from "./warm-client";
 import { createCoreHttpTransport } from "./core-http";
 import { createCoreMessageReader } from "./core-message-reader";
 import { createCoreMessageSender } from "./core-message-sender";
@@ -36,6 +38,8 @@ export type BridgeEvent =
   | Readonly<{ type: "failed"; error: string }>
   /** Start-up finished after the tab had already reported that the runtime could not start. */
   | Readonly<{ type: "recovered" }>
+  /** A tab that runs the runtime answered this one. */
+  | Readonly<{ type: "answered" }>
   | Readonly<{ type: "host"; status: HostStatus }>
   | Readonly<{ type: "sync_failed"; error: unknown }>;
 
@@ -83,8 +87,6 @@ export const migratedKey = (slug: string) => `huddo.core-migrated.${slug}`;
 
 let current: CoreSession | null = null;
 
-type ClientHandlers = Required<NonNullable<Parameters<typeof startCoreClient>[1]>>;
-type Warm = { apiUrl: string; client: CoreClient; relay: { current: ClientHandlers | null; status?: HostStatus; epoch?: string } };
 let warm: Warm | null = null;
 
 const sameServer = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
@@ -92,26 +94,12 @@ const sameServer = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace
 /** Starts the core Worker before anyone signs in, so a join or a new room does not wait for the wasm to load. */
 export function prewarmCoreClient(apiUrl: string, start: typeof startCoreClient = startCoreClient): void {
   if (warm || current) return;
-  warm = startWarm(apiUrl, start);
-}
-
-function startWarm(apiUrl: string, start: typeof startCoreClient): Warm {
-  const relay: Warm["relay"] = { current: null };
-  const client = start(
-    { apiUrl, namespace: "huddo" },
-    {
-      onStatus: (status) => {
-        relay.status = status;
-        relay.current?.onStatus(status);
-      },
-      onLeader: (epoch) => {
-        relay.epoch = epoch;
-        relay.current?.onLeader(epoch);
-      },
-      onEvents: (epoch, events, truncated) => relay.current?.onEvents(epoch, events, truncated),
-    },
-  );
-  return { apiUrl, client, relay };
+  try {
+    warm = startWarm(apiUrl, start);
+  } catch (error) {
+    // A browser without module Workers can't even make one.
+    reportBrowserFailure(String(error));
+  }
 }
 
 export type CoreSignup = Readonly<{ username: string; displayName?: string; signupEndpoint: string }>;
@@ -128,6 +116,7 @@ export async function signupThroughCore(
 
 /** Signs up in core; with `backup`, the server stores the account's first backup in the same step and its key
  * comes back here. */
+// @story cmd.signup.core
 export async function signupThroughCoreWithBackup(
   apiUrl: string,
   signup: CoreSignup,
@@ -150,6 +139,7 @@ export async function signupThroughCoreWithBackup(
     ok?: { slug?: string; backup_key?: string };
     err?: { code?: string; message?: string };
   };
+  // @story cmd.signup.refused
   if (!envelope.ok?.slug) {
     const message = envelope.err?.message ?? "Sign-up failed.";
     throw CoreRequestError.fromCore(envelope.err?.code ?? "unknown", message);
@@ -362,13 +352,18 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
       if (leaderSeen || hostTimer) return;
       // A new leader or stopping clears the timer, so it fires only when no runtime answered in time.
       hostTimer = setTimeout(() => {
+        // @story-line web.core.start-failed
         abandoned = true;
+        if (!storageLocked(status.error)) reportBrowserFailure(status.error);
         deps.report(failure(`the runtime could not start: ${status.error}`));
       }, deps.hostFailureGraceMs ?? HOST_FAILURE_GRACE_MS);
     },
     onLeader() {
+      // @story-line web.core.answered
+      if (!leaderSeen) deps.report({ type: "answered" });
       leaderSeen = true;
       clearTimeout(hostTimer);
+      clearBrowserFailure();
       if (stalled) {
         stalled = false;
         startUp();
@@ -390,6 +385,12 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
       }
     },
   };
+  const stopStartLimit = startLimit(() => {
+    if (leaderSeen || abandoned) return;
+    // @story-line web.core.start-timeout
+    abandoned = true;
+    deps.report(failure(`no runtime answered within ${CORE_START_MS / 1000} s`));
+  });
   const client = adoptWarmClient(apiUrl, handlers) ?? deps.startClient({ apiUrl, namespace: "huddo" }, handlers);
   registerRealtimeStateQuery(async () => {
     const outcome = await client.call("query", JSON.stringify({ type: "runtime_status" }));
@@ -405,6 +406,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
   return () => {
     stopped = true;
     clearTimeout(hostTimer);
+    stopStartLimit();
     stopWake();
     deps.installTransport(null);
     deps.installSender(null);

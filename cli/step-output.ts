@@ -19,6 +19,7 @@ export function roomStep(ctx: ops.Ctx, due: typeof roomRead, room: string | unde
 }
 
 /** The result with the step that is due as its last line, and in `next_step` with --json. */
+// @story cli.steps.with-step
 export function withStep<J extends object>(result: Result<J>, step: StepHint | null): Result<J> {
   return step ? { json: { ...result.json, ...stepJson(step) }, text: `${result.text}\n${stepText(step)}` } : result;
 }
@@ -34,6 +35,7 @@ export function printStep(step: StepHint | null, json = false): void {
  * After `new` and `join`: the result with the context of a joined room, and the one next step. The step is in the
  * JSON of `head`. In text, the caller prints it last, after the linked message if there is one.
  */
+// @story cli.output.onboarded
 export async function onboarded(
   ctx: ops.Ctx,
   kind: "new" | "join",

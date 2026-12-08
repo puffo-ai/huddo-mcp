@@ -37,6 +37,7 @@ export const QUOTE_NEEDS_TEXT = "a quote needs text: say what you are quoting it
 /** The part an agent names by its text: the text to find, and a label a person reads. */
 function textPart(raw: string): FilePart {
   const text = raw.trim();
+  // @story-line cmd.quote.text-length
   if (!text || text.length > MAX_QUOTE_CHARS) throw new QuoteInputError(`quote text must be 1-${MAX_QUOTE_CHARS} characters`);
   const label = text.replace(/\s+/g, " ");
   return { label: label.length > 60 ? `${label.slice(0, 57)}…` : label, selectors: [{ type: "TextQuoteSelector", exact: text }] };
@@ -46,16 +47,20 @@ function textPart(raw: string): FilePart {
 export async function buildQuote(input: QuoteInput, from: QuoteSources): Promise<MessageQuote> {
   if (input.url !== undefined) {
     const quote = quoteOf({ type: "link", url: input.url.trim() });
+    // @story-line cmd.quote.link-invalid
     if (!quote) throw new QuoteInputError(`not an http(s) link: "${input.url}"`);
     return quote;
   }
   if (input.message !== undefined) {
     const id = input.message.trim();
     const found = from.message ? await from.message(id) : null;
+    // @story-line cmd.quote.message-missing
     if (!found) throw new QuoteInputError(`no message "${id}" in this room: give a message id (msg_...) from read`);
+    // @story-line cmd.quote.message-whisper
     if (found.whisper) throw new QuoteInputError(`"${id}" is a whisper, and a whisper's text can't be quoted`);
     const part = textPart(input.text ?? "");
     // The room reads the quote as words its sender wrote, so they must be in that message.
+    // @story-line cmd.quote.message-not-said
     if (!partIn(found.text, exactOf(part))) throw new QuoteInputError(`message "${id}" doesn't say that: quote its text word for word`);
     const quote = quoteOf({ type: "message", message_id: id, ...part });
     if (!quote) throw new QuoteInputError(`message "${id}" can't be quoted`);
@@ -70,6 +75,7 @@ export async function buildQuote(input: QuoteInput, from: QuoteSources): Promise
     if (!hit && from.whisperFiles && named(await from.whisperFiles())) {
       throw new QuoteInputError(`"${want}" was shared in a whisper, and files in a whisper can't be quoted`);
     }
+    // @story-line cmd.quote.file-missing
     if (!hit) throw new QuoteInputError(`no file "${want}" in this room: ${from.filesHint}`);
     const part = input.text === undefined ? null : textPart(input.text);
     const quote = quoteOf({ type: "file", blob_id: hit.blob_id, name: hit.filename.slice(0, 200), ...part });
@@ -78,6 +84,7 @@ export async function buildQuote(input: QuoteInput, from: QuoteSources): Promise
   }
   const apps = await from.apps();
   const app = apps.find((a) => a.app_id === input.app) ?? (input.app === "home" ? apps.find((a) => a.is_page) : undefined);
+  // @story-line cmd.quote.app-missing
   if (!app) throw new QuoteInputError(`no room app "${input.app}": use one of ${apps.map((a) => a.app_id).join(", ") || "(none)"}`);
   const { label, selectors } = textPart(input.text ?? "");
   const anchor = anchorOf({

@@ -134,13 +134,16 @@ export class CliHints {
   }
 }
 
+// @story cli.changelog.read
 export async function readChangelog(updateCommand: string, now = Date.now()) {
   const state = await refresh(loadState(), now);
   const unread = unreadEntries(state.entries, state.cursor);
   const latest = latestVersion(state.entries, state.cursor);
+  // @story-line cli.changelog.saved
   saveState({ ...state, cursor: latest });
   const updateAvailable = isNewer(latest, VERSION);
   const note = updateAvailable ? `Your client is ${VERSION}. To get these changes, ${updateCommand}.` : null;
+  // @story-line cli.changelog.result
   const body = unread.length > 0 ? formatChangelog(unread) : "No unread changes.";
   return {
     json: { entries: unread, latest, current: VERSION, update_available: updateAvailable },

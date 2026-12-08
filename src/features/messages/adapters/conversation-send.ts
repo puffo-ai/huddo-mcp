@@ -269,6 +269,7 @@ export function createConversationSendAdapter({
           stored = await sender.send(request);
           break;
         } catch (error) {
+          // @story-line web.send.slow-mode-retry
           const wait = attempt < SEND_RETRIES ? (retryDelay?.(error) ?? null) : null;
           if (wait === null) throw error;
           await new Promise((resolve) => setTimeout(resolve, wait));

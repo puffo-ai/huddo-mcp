@@ -121,8 +121,8 @@ export interface InitOutput {
     readonly wasmnotificationauthority_advanceGeneration: (a: number, b: number, c: number) => [number, number];
     readonly wasmnotificationauthority_reconcile: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly wasmnotificationauthority_start: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
-    readonly wasm_bindgen__convert__closures_____invoke__h27f455f8c0c96cd7: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h7709f9544106e68d: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen__convert__closures_____invoke__h0b208d51b5490beb: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen__convert__closures_____invoke__h1fe5b7fbdbf66476: (a: number, b: number, c: any, d: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

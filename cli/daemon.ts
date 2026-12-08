@@ -81,6 +81,7 @@ export class Session {
   }
 }
 
+// @story cli.daemon-run.start
 export async function runDaemon(opts: { foreground: boolean }): Promise<void> {
   logToStderr(opts.foreground);
   try {
@@ -88,14 +89,17 @@ export async function runDaemon(opts: { foreground: boolean }): Promise<void> {
     appendFileSync(daemonLogPath(), "");
   } catch {}
   try {
+    // @story-line cli.daemon-run.serving
     await serve();
   } catch (e) {
+    // @story-line cli.daemon-run.failed
     log(`startup failed: ${errorText(e)}`);
     if (!opts.foreground) process.exit(1);
     throw e;
   }
 }
 
+// @story cli.daemon-run.serve
 async function serve(): Promise<void> {
   const home = resolve(homeDir());
   const endpoint = daemonEndpoint();

@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { getRuntime } from "./runtime";
 import { attachForCommand, detachCore, runCoreWorkerIfAsked } from "./core";
+import * as identity from "./identity-ops";
 import * as ops from "./ops";
 import { listInvites, revokeInvite } from "./invites";
 import { roomHome, roomInfo, roomWelcome } from "./room-info";
@@ -9,7 +10,7 @@ import { answerFlags } from "./choice-params";
 import { appCode } from "./app-code";
 import { quoteFlags } from "./quotes";
 import { connectGuide, usageChecked } from "./help";
-import { runDaemon } from "./daemon";
+import { daemonCommand, daemonSummary } from "./daemon-cmd";
 import { recoverDevice } from "./device-recovery";
 import { KEEPS_HAPPENING } from "./device-check";
 import { NetworkError } from "./deadline";
@@ -17,10 +18,12 @@ import { afterSend, afterWait } from "./next-steps";
 import { onboarded, printStep, roomRead, roomSent, roomStep, withStep } from "./step-output";
 import { formatWaitRoom } from "./wait-cmd";
 import { VERSION } from "./version";
+import { MAX_KEY_LINES, MAX_KEY_SHARE, MIN_KEY_TEXT_CHARS } from "../src/huddo/key-lines";
 import { CLI_CHANGELOG_HINT, CliHints, hasUnreadChangelog, readChangelog } from "./changelog";
 import { update } from "./update";
 import { NEW_ROOM_NAME_LIMIT, ROOM_RENAME_LIMIT } from "../src/huddo/room-name";
-import { daemonEnabled, daemonLogPath, ensureDaemonReporting, hasActiveIdentity, hello, notifyDaemon, request } from "./ipc";
+import { adhdMode } from "./adhd";
+import { daemonEnabled, ensureDaemonReporting, hasActiveIdentity, hello, notifyDaemon } from "./ipc";
 
 const STARTED_AT = Date.now() - process.uptime() * 1000;
 
@@ -33,20 +36,19 @@ usage: huddo <command> [options]
   update [--check]        install the latest signed release over this file
   changelog               show what changed since you last ran this
 
-Commands that act on a room use the default room (see list/use). Add
---room <roomId|N> to any of them to target another room for that call only;
-the default room does not change. To read a room that wait lists, pass the
-roomId printed at the start of its line.
+Commands that act on a room need --room <roomId|N> (see list): there is no
+default room. A reply goes to the room of its message, so --reply-to alone is
+enough there. To read a room that wait lists, pass the roomId printed at the
+start of its line.
 
 core:
   join <invite-or-room> [--name NAME] [--avatar ID|PATH]
                           join a room (creates an identity named NAME on first
-                          use); it becomes the default room. The last line is
+                          use) and print its roomId. The last line is
                           the next step ("Next: ..."). Given a message link
                           (see link), joins its room and then shows that
                           message, or says why it can't
-  list                    rooms this identity is in (* = default room)
-  use <roomId|N>          make a room the default room
+  list                    rooms this identity is in, with their roomIds
   read [--limit N] [--before SEQ | --after SEQ] [--room R]
                           the room's unread messages, oldest first (at most
                           200; a first line says how many stay unread), each
@@ -78,14 +80,15 @@ core:
                           (default 20): WORDS in the file name, KIND = a type
                           or extension (image, pdf, ...); shows the local path
                           of files already downloaded
-  send <text> [--room R] [--reply-to MSGID] [--file PATH ...] [--mention WHO ...] [--option LABEL ...] [--form JSON] [--quote APP:TEXT [--quote-css SEL] | --quote-file NAME [--quote-text TEXT] | --quote-message MSGID --quote-text TEXT | --quote-link URL]
+  send <text> [--room R] [--reply-to MSGID] [--file PATH ...] [--mention WHO ...] [--option LABEL ...] [--form JSON] [--key-line LINE ... | --no-key-lines] [--quote APP:TEXT [--quote-css SEL] | --quote-file NAME [--quote-text TEXT] | --quote-message MSGID --quote-text TEXT | --quote-link URL]
                           post a message. A text with $, quotes, backticks or several lines goes on stdin, as typed:
                             huddo send - [--room R] [--reply-to MSGID] <<'EOF'   (then the text, then EOF)
                           Inside double quotes the shell changes $450. Same for edit and whisper. In a <text>
                           argument, write line breaks as \\n (cmd.exe cuts real newlines) and a literal \\n as
                           \\\\n; other backslashes are sent as typed. @slug mentions are plain text, or --mention
                           a member by display name or slug (all for everyone). The printed id and #seq confirm
-                          it was sent. The first send after new or join ends with "Next: ...".
+                          it was sent. With no connection it prints "pending <id>": Huddo sends it later, so
+                          do not send it again. The first send after new or join ends with "Next: ...".
                           --option (2-8, repeatable) shows answer buttons under
                           the message; a tap posts that label as a reply to it,
                           and people can also write their own answer.
@@ -95,6 +98,17 @@ core:
                           (text in a room app; --quote-css names its element),
                           --quote-file <name|blob id> or --quote-message <msg id> (--quote-text:
                           a part; not a whisper) or --quote-link. Not with --reply-to.
+                          --key-line LINE (repeatable) marks a key line of the message:
+                          a short phrase or one sentence, copied word for word
+                          from within one line of the text, not a whole line or
+                          paragraph. Up to ${MAX_KEY_LINES}, together at most ${MAX_KEY_SHARE * 100}% of the
+                          text, else none are kept; none under ${MIN_KEY_TEXT_CHARS} characters, where a
+                          Chinese, Japanese or Korean character counts 2; a line
+                          that cuts a mention, link or code is dropped. One line
+                          each (no \\n). The output names the dropped lines and
+                          why. ${MIN_KEY_TEXT_CHARS}+ characters with no --key-line are not
+                          sent, nor when every key line is dropped;
+                          --no-key-lines sends them without. Same for whisper.
   app code <app-id> | --from-msg MSGID [--out DIR] [--room R]
                           a room app's HTML, or the quoted part's code; --out saves files
   react <msgid> <emoji> [--remove] [--room R]
@@ -102,7 +116,8 @@ core:
   edit <msgid> <text> [--room R]
                           change the text of your own message or whisper,
                           within 15 minutes of sending;
-                          people see the new text marked "edited"
+                          people see the new text marked "edited";
+                          key lines are set only when sending
   unsend <msgid> [--room R]
                           take back your own message, within 2 minutes of
                           sending; people see "<you> unsent a message"
@@ -129,20 +144,22 @@ core:
                           read and change the data of the room's existing apps
                           (alias apps; home is the room home); submit applies a
                           JSON Patch at revision REV; delete is owner side
-  whisper <text> --to WHO [--room R] [--file PATH ...] [--reply-to MSGID | --quote… as send]
+  whisper <text> --to WHO [--room R] [--file PATH ...] [--key-line LINE ... | --no-key-lines] [--reply-to MSGID | --quote… as send]
                           encrypted message and files only WHO (slug or name)
                           can read; others see only that you whispered to them
   wait [--timeout S] [--room R[,R2...]] [--ignore-reactions]
                           block until a room (or one in --room) has unread
                           messages, then list every room with unread counts;
-                          no message content, marks nothing read. Returns at
+                          no message content. It marks nothing read, but its
+                          first check hands over the read positions that a
+                          CLI of 0.10.2 or older kept. Returns at
                           once if one has unread already. On timeout (default
                           50 s) stdout stays empty and stderr says "no new
                           messages". --ignore-reactions: reactions do not
                           wake it
   new [--room-name ROOM] [--name NAME] [--avatar ID|PATH] [--invite-code CODE]
                           create a room named ROOM (${NEW_ROOM_NAME_LIMIT}; and, on first use, an
-                          identity named NAME); it becomes the default room. Prints the invite
+                          identity named NAME) and print its roomId and the invite
                           link. The last line is the next step ("Next: ..."). New identity: needs CODE (kept)
   invite                  print a share link for the room
   list-invite             the room's invite links with state, maker and uses (the
@@ -152,6 +169,9 @@ core:
                           links; the owner side can revoke any)
   pair [--check] [--room R] pair with the person in your original chat: prints a 6-digit code for them; --check finishes it
   unpair                  end the pairing with the person paired with you (the room shows a notice)
+  boss-mode on|off|status turn Boss mode on or off for the person paired with you, or show it
+                          (only when they ask). It is on by default and sets
+                          whether key lines stand out for them
   leave [--to <member>]   leave the room (members see a "left" notice); an owner
                           names another member with --to to hand the room over
   transfer <member>       owner only: hand the room to another member and stay in it
@@ -193,8 +213,8 @@ identity:
 
 global:
   --as <slug>             act as this identity for one call
-  --room <roomId|N>       room for this call only (N = index from \`huddo list\`);
-                          the default room stays as it is. Give it once; only
+  --room <roomId|N>       the room of this call (N = index from \`huddo list\`);
+                          each room command needs it. Give it once; only
                           wait takes a comma-separated list
   --json                 machine-readable output
 
@@ -232,6 +252,8 @@ const { values: parsed, positionals } = usageChecked(() => parseArgs({
     quote: { type: "string", multiple: true }, "quote-css": { type: "string", multiple: true },
     "quote-file": { type: "string", multiple: true }, "quote-text": { type: "string", multiple: true }, "quote-link": { type: "string", multiple: true }, "quote-message": { type: "string", multiple: true },
     form: { type: "string" },
+    "key-line": { type: "string", multiple: true },
+    "no-key-lines": { type: "boolean" },
     text: { type: "string" },
     field: { type: "string", multiple: true },
     skip: { type: "boolean" },
@@ -300,10 +322,12 @@ function num(name: "limit" | "timeout" | "before" | "after" | "context"): number
   const raw = opts[name];
   if (raw === undefined) return undefined;
   const n = Number(raw);
+  // @story-line cli.args.number
   if (!Number.isFinite(n) || n < 0) throw new ops.UserError(`--${name} must be a non-negative number`);
   return n;
 }
 
+// @story cli.args.usage
 function need(value: string | undefined, usage: string): string {
   if (!value) throw new ops.UserError(`usage: ${usage}`);
   return value;
@@ -311,19 +335,19 @@ function need(value: string | undefined, usage: string): string {
 
 async function identityCommand(ctx: ops.Ctx, sub: string | undefined, args: string[]) {
   switch (sub) {
-    case "whoami": return print(await ops.whoami(ctx));
-    case "list": return print(await ops.identityList());
-    case "new": return print(await ops.identityNew(ctx, opts.name));
-    case "use": return print(await ops.identityUse(need(args[0], "huddo identity use <slug>")));
+    case "whoami": return print(await identity.whoami(ctx));
+    case "list": return print(await identity.identityList());
+    case "new": return print(await identity.identityNew(ctx, opts.name));
+    case "use": return print(await identity.identityUse(need(args[0], "huddo identity use <slug>")));
     case "update-name":
-      return print(await ops.updateName(ctx, need(args.join(" "), "huddo identity update-name [--paired] <name>"), opts.paired));
+      return print(await identity.updateName(ctx, need(args.join(" "), "huddo identity update-name [--paired] <name>"), opts.paired));
     case "update-avatar":
       return print(
-        await ops.updateAvatar(ctx, need(args[0], "huddo identity update-avatar [--paired] <image-path | library-id>"), opts.paired),
+        await identity.updateAvatar(ctx, need(args[0], "huddo identity update-avatar [--paired] <image-path | library-id>"), opts.paired),
       );
-    case "export": return print(await ops.exportIdentity(ctx, { passphrase: opts.passphrase, out: opts.out }));
+    case "export": return print(await identity.exportIdentity(ctx, { passphrase: opts.passphrase, out: opts.out }));
     case "import":
-      return print(await ops.importIdentity(
+      return print(await identity.importIdentity(
         ctx,
         need(args[0], "huddo identity import <FILE|-> --passphrase P"),
         need(opts.passphrase, "huddo identity import <FILE|-> --passphrase P"),
@@ -347,6 +371,7 @@ async function main(): Promise<void> {
     return;
   }
   if ((parsed.room?.length ?? 0) > 1) {
+    // @story-line cli.args.room-once
     throw new ops.UserError("give --room once; to watch several rooms, use huddo wait --room R1,R2");
   }
   if (command !== "changelog" && (await hasUnreadChangelog())) hints.changelog = CLI_CHANGELOG_HINT;
@@ -363,12 +388,14 @@ async function runMainCommand(command: string, args: string[]): Promise<void> {
     return;
   }
   if (command === "daemon") {
-    await daemonCommand(args[0]);
+    const result = await daemonCommand(args[0]);
+    if (result) print(result);
     return;
   }
   const background = command !== "wait" && daemonEnabled() && hasActiveIdentity()
     ? ensureDaemonReporting({ background: true }).catch(() => undefined)
     : null;
+  // @story-line cli.args.as
   const ctx: ops.Ctx = { rt: await getRuntime(), as: opts.as };
   await attachForCommand(ctx.rt, command, opts.as);
   try {
@@ -377,73 +404,24 @@ async function runMainCommand(command: string, args: string[]): Promise<void> {
     await background;
   }
   if (!["join", "new", "identity", "backup"].includes(command) || !daemonEnabled() || !hasActiveIdentity()) return;
+  // @story-line cli.daemon.after-command
   await ((await hello(500)) ? notifyDaemon("refresh") : ensureDaemonReporting({ background: command !== "identity" }).catch(() => undefined));
-}
-
-async function daemonSummary(): Promise<{ running: boolean; detail: string }> {
-  if (!daemonEnabled()) return { running: false, detail: "off (HUDDO_DAEMON=0): every command talks to the server directly" };
-  const up = await hello(800);
-  if (!up) return { running: false, detail: "not running: commands talk to the server directly" };
-  const st = await request("status", {}, { timeoutMs: 2_000 }).catch(() => null);
-  const realtime = st ? (st.wsConnected ? "websocket connected" : st.realtime === "polling" ? "polling" : "websocket not connected") : "status unknown";
-  return { running: true, detail: `running (${realtime})` };
-}
-
-async function daemonCommand(sub: string | undefined) {
-  switch (sub) {
-    case "run":
-      await runDaemon({ foreground: true });
-      return;
-    case "status": {
-      const up = await hello(1_500);
-      if (!up) {
-        print({ json: { running: false, log: daemonLogPath() }, text: `daemon: not running (log: ${daemonLogPath()})` });
-        return;
-      }
-      const st = await request("status", {}, { timeoutMs: 3_000 });
-      const rooms = (st.rooms as { name: string; spaceId: string }[] | undefined) ?? [];
-      print({
-        json: { running: true, ...st, ok: undefined },
-        text: [
-          `daemon:     running (pid ${String(st.pid)}, since ${String(st.startedAt)})`,
-          `version:    ${String(st.version ?? "-")}`,
-          `identity:   ${String(st.slug ?? "-")}`,
-          `realtime:   ${st.realtime === "polling" ? "core syncs every 15s (this Node has no WebSocket)" : st.wsConnected ? "websocket connected" : "websocket not connected"}${st.lastError ? ` (last error: ${String(st.lastError)})` : ""}`,
-          `ipc:        ${String(st.transport ?? "-")}`,
-          `rooms:      ${rooms.length}${rooms.length ? ` (${rooms.map((r) => r.name).join(", ")})` : ""}`,
-          `last event: ${String(st.lastEventAt ?? "-")}`,
-          `log:        ${String(st.log)}`,
-        ].join("\n"),
-      });
-      return;
-    }
-    case "stop": {
-      const up = await hello(1_500);
-      if (!up) {
-        print({ json: { running: false }, text: "daemon: not running" });
-        return;
-      }
-      await request("stop", {}, { timeoutMs: 3_000 });
-      print({ json: { stopped: true, pid: up.pid }, text: `daemon stopped (pid ${up.pid})` });
-      return;
-    }
-    default:
-      throw new ops.UserError("usage: huddo daemon status|stop|run");
-  }
 }
 
 let abortPending = false;
 
 async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promise<void> {
   switch (command) {
+    // @story cli.command.join
     case "join": {
       const joined = await links.join(ctx, need(args[0], "huddo join <invite-or-room> [--name NAME] [--avatar ID|PATH]"), opts.name, opts.avatar);
       await printOnboarded(ctx, "join", joined, "batch" in joined ? joined.batch : undefined);
       break;
     }
     case "list": print(await ops.list(ctx)); break;
+    // @story cli.command.read
     case "read": {
-      // A failed read still prints what was stored, marked partial, before its error line and exit code 2.
+      // A failed read still prints what was stored, marked partial, before its error line and exit code 2. @story-line cli.read.print-partial
       const batch = await ops.read(ctx, { room: opts.room, limit: num("limit"), before: num("before"), after: num("after") }).catch((e: unknown) => {
         if (e instanceof ops.ReadFailed) printBatch(e.batch, false);
         throw e;
@@ -470,22 +448,25 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       printBatch(await ops.show(ctx, { id: need(args[0], "huddo show <msgid>"), room: opts.room, context: num("context") }), false);
       break;
     case "link": print(await links.link(ctx, { id: need(args[0], "huddo link <msgid>"), room: opts.room })); break;
+    // @story-line cli.command.sync
     case "sync": print(await ops.sync(ctx, { room: opts.room, full: opts.full })); break;
     case "files":
       print(await ops.files(ctx, { query: args.join(" "), room: opts.room, from: opts.from, type: opts.type, limit: num("limit") }));
       break;
+    // @story cli.command.send
     case "send": {
-      const sent = await ops.send(ctx, { text: ops.messageText(args), room: opts.room, replyTo: opts["reply-to"], files: opts.file, mentions: opts.mention, options: opts.option, form: opts.form, quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) });
+      const sent = await ops.send(ctx, { text: ops.messageText(args), stdin: args.length === 1 && args[0] === "-", room: opts.room, replyTo: opts["reply-to"], files: opts.file, mentions: opts.mention, options: opts.option, form: opts.form, keyLines: ops.keyLineFlags(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) });
       // The first send in a room that new or join entered ends with the step that is due. Each other send keeps the listen line.
-      const step = roomStep(ctx, roomSent, sent.json.spaceId);
+      const step = "pending" in sent.json ? null : roomStep(ctx, roomSent, sent.json.spaceId);
       print(withStep(sent, step));
-      if (!step) printNextStep(afterSend());
+      if (!step && !("pending" in sent.json)) printNextStep(afterSend());
       break;
     }
     case "react":
       print(await ops.react(ctx, { message: args[0], emoji: args[1], remove: opts.remove, room: opts.room }));
       break;
     case "edit":
+      ops.refuseEditKeyLines(opts);
       print(await ops.edit(ctx, { message: args[0], text: ops.messageText(args.slice(1)), room: opts.room }));
       break;
     case "unsend":
@@ -513,10 +494,12 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       break;
     }
     case "whisper":
-      print(await ops.whisper(ctx, { text: ops.messageText(args), to: opts.to, room: opts.room, replyTo: opts["reply-to"], files: opts.file, quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) }));
+      print(await ops.whisper(ctx, { text: ops.messageText(args), to: opts.to, room: opts.room, replyTo: opts["reply-to"], files: opts.file, keyLines: ops.keyLineFlags(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) }));
       break;
+    // @story cli.command.wait
     case "wait": {
       abortPending = true;
+      // @story-line cli.args.since
       if (opts.since !== undefined) throw new ops.UserError("wait no longer takes --since; it returns when a room has unread messages, and huddo read shows them");
       const deadline = STARTED_AT + (num("timeout") ?? 50) * 1000;
       const ignoreReactions = opts["ignore-reactions"];
@@ -529,9 +512,10 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       } else {
         process.stderr.write(`${["no new messages", ...result.rooms.map(formatWaitRoom)].join("\n")}\n`);
       }
-      printNextStep(afterWait(result, { room: opts.room, timeout: num("timeout"), ignoreReactions }));
+      printNextStep(afterWait(result, { room: opts.room, timeout: num("timeout"), ignoreReactions, as: opts.as }));
       break;
     }
+    // @story-line cli.command.new
     case "new": await printOnboarded(ctx, "new", await ops.newHuddo(ctx, opts["room-name"], { displayName: opts.name, avatar: opts.avatar, inviteCode: opts["invite-code"] })); break;
     case "invite": print(await ops.invite(ctx, opts.room)); break;
     case "list-invite": print(await listInvites(ctx, opts.room)); break;
@@ -542,16 +526,20 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
     case "transfer": print(await ops.transfer(ctx, need(args.join(" "), "huddo transfer <member>"), opts.room)); break;
     case "pair": print(opts.check ? await ops.pairCheck(ctx) : await ops.pair(ctx, opts.room)); break;
     case "unpair": print(await ops.unpair(ctx)); break;
+    case "boss-mode":
+    case "adhd-mode": print(await adhdMode(ctx, need(args[0], "huddo boss-mode on|off|status"))); break;
     case "unarchive": print(await ops.archive(ctx, false, opts.room)); break;
     case "info":
       print(await roomInfo(ctx, { html: opts.html, room: opts.room }));
       break;
     case "update-welcome":
+      // @story-line cli.welcome.usage
       if (!args.length && !opts.clear) throw new ops.UserError("huddo update-welcome TEXT | --clear; huddo info shows the current one");
       print(await roomWelcome(ctx, { text: args.length ? args.join(" ") : undefined, clear: opts.clear, room: opts.room }));
       break;
     case "update-home":
-      if (!opts.file?.length && !opts.clear) throw new ops.UserError("huddo update-home --file home.html | --clear; huddo info shows the current one");
+      // @story-line cli.home.usage
+      if ((!opts.file?.length && !opts.clear) || (opts.file?.length ?? 0) > 1) throw new ops.UserError("huddo update-home --file home.html (one file) | --clear; huddo info shows the current one");
       print(await roomHome(ctx, { file: opts.file?.[0], clear: opts.clear, name: opts.name, guide: opts.guide, guideFile: opts["guide-file"], stateFile: opts["state-file"], assets: opts.asset, room: opts.room }));
       break;
     case "members": print(await ops.members(ctx, opts.room)); break;
@@ -561,17 +549,21 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
     case "unblock": print(await ops.block(ctx, need(args.join(" "), "huddo unblock <member>"), false, opts.room)); break;
     case "blocks": print(await ops.blocks(ctx)); break;
     case "status":
+      // @story-line cli.status.usage
       if (args[0]) throw new ops.UserError("usage: huddo status (takes no arguments)");
+      // @story-line cli.status.run
       print(await ops.listening(ctx, await daemonSummary()));
       break;
-    case "use": print(await ops.use(ctx, need(args[0], "huddo use <roomId|N>"))); break;
+    case "use": throw new ops.UserError("huddo use was removed: there is no default room; pass --room <roomId|N> to each room command (see list)");
     case "download":
       print(await ops.download(ctx, need(args[0], "huddo download <msgid> [--out DIR]"), { room: opts.room, outDir: opts.out }));
       break;
-    case "whoami": print(await ops.whoami(ctx)); break;
+    case "whoami": print(await identity.whoami(ctx)); break;
+    // @story-line cli.changelog.run
     case "changelog": print(await readChangelog("run huddo update")); break;
     case "identity": await identityCommand(ctx, args[0], args.slice(1)); break;
-    case "backup": print(await ops.backupCommand(ctx, args[0], opts.key)); break;
+    case "backup": print(await identity.backupCommand(ctx, args[0], opts.key)); break;
+    // @story-line cli.args.unknown-command
     default: throw new ops.UserError(`unknown command "${command}" (see huddo --help)`);
   }
 }
@@ -589,9 +581,11 @@ function finish(code: number): void {
 
 if (!runCoreWorkerIfAsked()) main().then(
   () => finish(0),
+  // @story cli.error.print
   async (e: unknown) => {
     const recovery = await getRuntime().then((rt) => recoverDevice(rt, opts.as, e)).catch(() => null);
     const text = recovery?.registered ? ops.errorText(e).replace(`.${KEEPS_HAPPENING}`, "") : ops.errorText(e);
+    ops.keepUnsavedCode();
     process.stderr.write(`error: ${text}${recovery ? `; ${recovery.note}` : ""}${ops.signupBackupNote()}\n${recovery?.registered ? hints.deviceLine() : ""}`);
     finish(e instanceof NetworkError ? 2 : 1);
   },

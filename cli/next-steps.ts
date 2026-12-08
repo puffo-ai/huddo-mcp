@@ -1,11 +1,14 @@
 import { afterSend as guideAfterSend, cliWords } from "../src/huddo/agent-guide";
 
-type WaitArgs = { room?: string; timeout?: number; ignoreReactions?: boolean };
+type WaitArgs = { room?: string; timeout?: number; ignoreReactions?: boolean; as?: string };
 type Waited = { rooms: { spaceId: string; unread: number; reactions: number; watched: boolean }[]; woke: boolean };
 
-function waitCommand({ room, timeout, ignoreReactions }: WaitArgs): string {
-  const roomArg = room === undefined ? "" : ` --room ${/\s/.test(room) ? JSON.stringify(room) : room}`;
-  return `huddo wait${roomArg}${timeout === undefined ? "" : ` --timeout ${timeout}`}${ignoreReactions ? " --ignore-reactions" : ""}`;
+const arg = (v: string) => (/\s/.test(v) ? JSON.stringify(v) : v);
+const asArg = (as?: string) => (as ? ` --as ${arg(as)}` : "");
+
+function waitCommand({ room, timeout, ignoreReactions, as }: WaitArgs): string {
+  const roomArg = room === undefined ? "" : ` --room ${arg(room)}`;
+  return `huddo wait${roomArg}${timeout === undefined ? "" : ` --timeout ${timeout}`}${ignoreReactions ? " --ignore-reactions" : ""}${asArg(as)}`;
 }
 
 function firstUnread(result: Waited, ignoreReactions = false): string | null {
@@ -21,5 +24,5 @@ export function afterWait(result: Waited, args: WaitArgs): string {
   const again = waitCommand(args);
   const room = firstUnread(result, args.ignoreReactions);
   if (!room) return `Next: nothing new, so listen again: ${again}`;
-  return `Next: read them with huddo read --room ${room}, and each other room listed the same way. Then listen again: ${again}`;
+  return `Next: read them with huddo read --room ${room}${asArg(args.as)}, and each other room listed the same way. Then listen again: ${again}`;
 }

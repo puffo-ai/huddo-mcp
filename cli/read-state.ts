@@ -126,6 +126,7 @@ async function messageAtOrBefore(http: PuffoHttpClient, channelId: string, after
  * there. The positions that moved, or have nothing to move, are dropped; a room that failed keeps its position for
  * the next command.
  */
+// @story cli.read.unread
 export async function serverRooms(http: PuffoHttpClient, slug: string): Promise<RoomUnread[]> {
   const state = loadState(slug);
   if (!state.cursors && !state.baselines) return fetchUnread(http);
@@ -153,6 +154,7 @@ export async function serverRooms(http: PuffoHttpClient, slug: string): Promise<
 }
 
 /** Core moves the room's read cursor to the message the command showed last and pushes it to the server. */
+// @story cli.read.mark-read-core
 export async function markReadUpTo(channelId: string, seq: number, envelopeId: string): Promise<void> {
   const readState = await awaitCoreReadState();
   if (!readState) throw new Error("the core runtime is not running");

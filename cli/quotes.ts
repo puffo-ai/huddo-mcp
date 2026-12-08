@@ -27,6 +27,7 @@ export async function buildQuote(input: QuoteInput, from: Omit<QuoteSources, "fi
   try {
     return await buildSharedQuote(input, { ...from, filesHint: "huddo files lists them" });
   } catch (err) {
+    // @story-line cli.send.quote-error
     if (err instanceof QuoteInputError) throw new UserError(err.message);
     throw err;
   }

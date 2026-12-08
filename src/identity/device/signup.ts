@@ -19,6 +19,7 @@ export interface SignupOptions {
   backup?: boolean;
 }
 
+// @story cli.signup.run
 export async function signup(
   serverUrl: string,
   inviteCode: string,
@@ -41,6 +42,7 @@ export async function signup(
     : httpClient;
 
   try {
+    // @story-line cli.signup.post
     const signupResp = await signupClient.postUnsigned<{
       slug: string;
       device_id: string;
@@ -70,12 +72,14 @@ export async function signup(
       identity_cert_json: JSON.stringify(identityCert),
     };
 
+    // @story-line cli.signup.slug-binding
     const committed = await httpClient.postUnsigned<{ backup_key?: string }>("/certs/slug_binding", {
       pending_token: signupResp.pending_token,
       slug_binding: material.slugBinding,
       ...(options.backup ? { backup: { escrow: { ...(await sealIdentityEscrow(identity)) } } } : {}),
     });
 
+    // @story-line cli.signup.save-identity
     await keyStore.saveIdentity(identity);
 
     return {

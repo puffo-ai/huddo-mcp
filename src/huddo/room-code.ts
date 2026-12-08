@@ -40,6 +40,7 @@ export function saveRoomCode(code: string): void {
  * What to tell an agent whose room the server refused for its invite code, or null for any other error. The server's
  * own message can be cut short on the way back, so the ask comes from here. `origin` is the site of the waitlist page.
  */
+// @story cli.new.code-refusal
 export function roomCodeRefusal(error: unknown, words: Pick<GuideWords, "inviteCode">, origin: string): string | null {
   const text = error instanceof Error ? error.message : String(error);
   const ask = inviteAsk(origin, `use the code (${words.inviteCode})`);

@@ -2,6 +2,7 @@ import type { CryptoOps } from "../http/types";
 import { coreWhisperKeys, type CoreDeviceSealed } from "../application/runtime/core-whisper-port";
 import { quoteOfContent, type MessageQuote } from "./message-quotes";
 import { parseAttachmentsContent, type AttachmentReference } from "../features/attachments/domain/attachment";
+import { shownKeyLines } from "./key-lines";
 
 export const WHISPER_CONTENT_TYPE = "huddo/whisper/v1";
 
@@ -19,11 +20,12 @@ export interface WhisperContent {
   keys: WhisperKey[];
 }
 
-/** What a whisper says, sealed together: its text, its files and, like any message, at most one quote. */
+/** What a whisper says, sealed together: its text, its files, its key lines and, like any message, at most one quote. */
 export interface WhisperBody {
   text: string;
   quote?: MessageQuote;
   attachments?: AttachmentReference[];
+  key_lines?: string[];
 }
 
 export interface WhisperContext {
@@ -69,10 +71,10 @@ export function sealWhisper(
   devices: readonly WhisperDevice[],
 ): WhisperContent {
   if (devices.length === 0) throw new Error("No devices to whisper to");
-  const { text, quote, attachments } = typeof body === "string" ? { text: body, quote: undefined, attachments: undefined } : body;
+  const { text, quote, attachments, key_lines } = typeof body === "string" ? { text: body } : body;
   const contentKey = crypto.generateRandomBytes(32);
   const nonce = crypto.generateRandomBytes(12);
-  const plain = JSON.stringify({ text, ...(quote ? { quotes: [quote] } : {}), ...(attachments?.length ? { attachments } : {}) });
+  const plain = JSON.stringify({ text, ...(quote ? { quotes: [quote] } : {}), ...(attachments?.length ? { attachments } : {}), ...(key_lines?.length ? { key_lines } : {}) });
   const ciphertext = crypto.aeadSeal(contentKey, nonce, encoder.encode(plain), contentAad(ctx));
   const keys = devices.map((d) => {
     const sealed = crypto.hpkeSeal(d.kem_public_key, KEY_INFO, keyAad(ctx, d.device_id), contentKey);
@@ -112,7 +114,8 @@ function whisperBody(plain: Uint8Array): WhisperBody | null {
   if (typeof parsed.text !== "string") return null;
   const quote = quoteOfContent(parsed);
   const attachments = parseAttachmentsContent({ text: parsed.text, attachments: (parsed as { attachments?: unknown }).attachments ?? [] })?.attachments ?? [];
-  return { text: parsed.text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}) };
+  const keyLines = shownKeyLines(parsed.text, parsed);
+  return { text: parsed.text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keyLines.length ? { key_lines: keyLines } : {}) };
 }
 
 function decryptWhisper(crypto: CryptoOps, content: WhisperContent, full: WhisperContext, contentKey: Uint8Array): WhisperBody | null {

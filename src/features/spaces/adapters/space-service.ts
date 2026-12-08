@@ -1,5 +1,6 @@
 import type { PuffoHttpClient } from "../../../http/client";
 import type { CryptoOps } from "../../../http/types";
+import { signedNow } from "../../../shared/server-clock";
 import {
   generateEventNonce,
   generateEventUuid,
@@ -47,7 +48,7 @@ export async function createSpace(
   betaCode?: string,
 ): Promise<CreatedSpace> {
   const spaceId = `sp_${generateEventUuid(crypto)}`;
-  const joinedAt = Date.now();
+  const joinedAt = await signedNow(http);
   const payload = {
     space_id: spaceId,
     name,
@@ -93,7 +94,7 @@ export async function createChannel(
     space_id: spaceId,
     channel_id: channelId,
     name,
-    created_at: Date.now(),
+    created_at: await signedNow(http),
     nonce: generateEventNonce(crypto),
   };
   const event = signEvent(
@@ -120,7 +121,7 @@ export async function removeFromSpace(
   const payload = {
     space_id: spaceId,
     removed_slug: removedSlug,
-    effective_from: Date.now(),
+    effective_from: await signedNow(http),
     nonce: generateNonce(crypto),
   };
   const event = signEvent(
@@ -146,7 +147,7 @@ export async function leaveSpace(
 ): Promise<void> {
   const sign = (kind: "remove_from_space" | "transfer_space_ownership" | "leave_space", payload: Record<string, unknown>) =>
     signEvent(crypto, kind, payload, signer.slug, signer.deviceId, signer.subkeyId, signer.subkeySecretKey, http);
-  const now = Date.now();
+  const now = await signedNow(http);
   const events = [
     ...removeFirst.map((removedSlug) =>
       sign("remove_from_space", { space_id: spaceId, removed_slug: removedSlug, effective_from: now, nonce: generateNonce(crypto) }),
@@ -171,7 +172,7 @@ export async function removeFromChannel(
     space_id: spaceId,
     channel_id: channelId,
     removed_slug: removedSlug,
-    effective_from: Date.now(),
+    effective_from: await signedNow(http),
     nonce: generateNonce(crypto),
   };
   const event = signEvent(
@@ -197,7 +198,7 @@ export async function leaveChannel(
   const payload = {
     space_id: spaceId,
     channel_id: channelId,
-    effective_from: Date.now(),
+    effective_from: await signedNow(http),
     nonce: generateNonce(crypto),
   };
   const event = signEvent(
@@ -225,7 +226,7 @@ export async function updateMemberRole(
     space_id: spaceId,
     target_slug: targetSlug,
     new_role: newRole,
-    issued_at: Date.now(),
+    issued_at: await signedNow(http),
     nonce: generateNonce(crypto),
   };
   const event = signEvent(
@@ -251,7 +252,7 @@ export async function transferSpaceOwnership(
   const payload = {
     space_id: spaceId,
     new_owner_slug: newOwnerSlug,
-    issued_at: Date.now(),
+    issued_at: await signedNow(http),
     nonce: generateNonce(crypto),
   };
   const event = signEvent(

@@ -79,6 +79,7 @@ function rejectionIn(e: unknown): unknown {
  * device with one subkey rotation and, if that is rejected too, registers the device again. Returns a note for the
  * error line and whether the device was registered, or null.
  */
+// @story cli.error.device-recovery
 export async function recoverDevice(rt: Runtime, as: string | undefined, e: unknown): Promise<{ registered: boolean; note: string } | null> {
   if (!canRegisterAgain(deviceRejection(rejectionIn(e)))) return null;
   const slug = activeSlug(as);

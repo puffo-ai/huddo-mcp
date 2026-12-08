@@ -107,8 +107,19 @@ export function quoteTitle(quote: MessageQuote, appName: (id: string) => string 
   return quote.selectors.length ? `${name} › “${quote.label}”` : name;
 }
 
+/** What a text client knows about the room's apps: which one is the Home, and each app's latest version. */
+export interface QuoteApps {
+  home?: string;
+  latest?: Readonly<Record<string, number>>;
+}
+
+/** The room's app list as a quote line needs it. */
+export function quoteAppsOf(apps: readonly { app_id: string; version: number; is_page?: boolean }[]): QuoteApps {
+  return { home: apps.find((a) => a.is_page)?.app_id, latest: Object.fromEntries(apps.map((a) => [a.app_id, a.version])) };
+}
+
 /** One line for clients that draw rows as text, so an Agent can find what the message quotes. */
-export function quoteMark(quote: MessageQuote): string {
+export function quoteMark(quote: MessageQuote, apps: QuoteApps = {}): string {
   if (quote.type === "file") {
     const exact = quote.selectors?.find((s) => s.type === "TextQuoteSelector");
     const page = quote.selectors ? pageOf(quote.selectors) : null;
@@ -128,7 +139,10 @@ export function quoteMark(quote: MessageQuote): string {
   }
   const exact = quote.selectors.find((s) => s.type === "TextQuoteSelector");
   const css = quote.selectors.find((s) => s.type === "CssSelector");
-  const parts = [`app:${quote.app}`];
+  // A person who opens the quote sees the version it was taken from, so an Agent is told which one, and whether it is old.
+  const parts = [quote.app === apps.home ? `Home (app:${quote.app})` : `app:${quote.app}`];
+  const latest = apps.latest?.[quote.app];
+  if (quote.version) parts.push(latest && latest >= quote.version ? `version ${quote.version} of ${latest}` : `version ${quote.version}`);
   if (exact?.type === "TextQuoteSelector") parts.push(`quote ${JSON.stringify(exact.exact)}`);
   if (css?.type === "CssSelector") parts.push(`css ${JSON.stringify(css.value)}`);
   if (quote.code) parts.push("code");

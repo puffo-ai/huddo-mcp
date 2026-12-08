@@ -16,6 +16,7 @@ async function build<T>(url: string, upload: (file: File) => Promise<T>, fetchIm
     const got = await unfurlImageResponse(page.image, fetchImpl, guard);
     const ext = EXT[got.contentType];
     if (got.status === 200 && ext && got.body instanceof Uint8Array && got.body.byteLength <= IMAGE_MAX_BYTES) {
+      // @story-line cli.send.preview-image
       image = await upload(new File([new Uint8Array(got.body)], `preview.${ext}`, { type: got.contentType })).catch(() => undefined);
     }
   }

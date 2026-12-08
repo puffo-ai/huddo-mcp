@@ -12,6 +12,7 @@ const SERVER_WORDS: Array<[RegExp, string]> = [
   [/invalid channel id/g, "invalid room id"],
   [/CHANNEL_FORMAT_MISMATCH/g, "ROOM_FORMAT_MISMATCH"],
   [/\bchannel ch_[\w-]+/g, "this room"],
+  [/\bspace (sp_[\w-]+)/g, "room $1"],
 ];
 
 export function roomTerms(text: string): string {

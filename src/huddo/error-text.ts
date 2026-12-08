@@ -1,4 +1,5 @@
 import { sendRefusal } from "../features/messages/ui";
+import { BROWSER_UNSUPPORTED } from "../platform/web/core-runtime/browser-support";
 import { UserFacingError } from "../shared/user-facing-error";
 import { sendLimitError } from "./moderation";
 import { revisionError } from "./revisions";
@@ -17,7 +18,8 @@ const statusOf = (err: unknown) => httpError(err)?.status ?? coreError(err)?.sta
  */
 export const recipientCantReceive = (err: unknown) => coreError(err)?.code === "stale_local_state";
 
-const OFFLINE_TEXT = "Can't reach Huddo. Check your connection and try again.";
+/** The request never got there, or something on the way refused it. */
+export const OFFLINE_TEXT = "Can't reach Huddo. Check your connection or VPN, then try again.";
 const RETRY_TEXT = "Something went wrong. Please try again.";
 const TOO_MANY_TEXT = "Too many tries. Wait a minute, then try again.";
 const BUSY_TEXT = "Huddo is busy. Try again in a moment.";
@@ -25,6 +27,10 @@ const LINK_GONE_TEXT = "This invite link no longer works. Ask for a new one.";
 const NOT_IN_ROOM_TEXT = "You're not in this room anymore.";
 const SEND_SIGNED_OUT_TEXT = "You're signed out. Sign in again to send.";
 const ARCHIVED_TEXT = "This room is archived.";
+const CONTACT_SUPPORT_TEXT = "Something went wrong. Contact huddo-support@puffo.ai";
+/** No runtime can start in this browser, whatever the person was doing. */
+export const UNSUPPORTED_BROWSER_TEXT = "This browser can't save Huddo's data. Open this link in Safari or Chrome.";
+export const browserUnsupported = (err: unknown) => coreError(err)?.code === BROWSER_UNSUPPORTED;
 /** A whisper's recipient whose devices can't take it now. */
 export const recipientUnavailableText = (name: string) => `${name} can't get messages right now. Try again later.`;
 /** A signed-out state outside sending, such as opening a file. */
@@ -54,14 +60,30 @@ const MEMBERSHIP_REFUSAL = /\bis not (?:a|an active Agent) member of channel\b/;
 /** 401 reasons after which core signs the device out; any other 401 is one core recovers from. */
 const SIGNED_OUT_REASONS = new Set(["device_revoked", "device_expired", "operator_revoked"]);
 
+/** 401 reasons left after core corrected the device clock: retrying won't help, so the person asks support. */
+const CLOCK_REASONS = new Set(["timestamp_skew", "device_not_yet_valid", "subkey_not_yet_valid"]);
+
 /** Slow mode and the length limit: the room's own rules, which say when to send again or what to shorten. */
 const sendLimit: Lines = (err) => sendLimitError(err)?.message ?? null;
 
 /** A server id (ch_…, sp_…) or an account slug ending in its hex tag: a sentence naming one isn't for the screen. */
 const INTERNAL_ID = /\b(?:ch|sp|msg|dev|inv)_[0-9a-z]|-(?=[0-9a-f]*\d)[0-9a-f]{4,}\b/i;
 
-/** A TypeError from fetch means the request never got there; any other TypeError is a bug, not the connection. */
-const NETWORK_TYPE_ERROR = /fetch|network|load failed/i;
+/**
+ * A TypeError from fetch means the request never got there; any other TypeError is a bug, not the connection.
+ * Safari words it as a timeout, being offline, an unknown host or a cancelled request.
+ */
+const NETWORK_TYPE_ERROR = /fetch|network|load failed|timed out|offline|hostname could not be found|cancelled/i;
+
+/** An HTML page instead of Huddo's JSON: a proxy, VPN or firewall on the way refused it, not Huddo. */
+const HTML_BODY = /^\s*</;
+const CORE_HTML_REFUSAL = /\bhttp_status_4\d\d\b.*\bbody="\s*</;
+const proxyRefusal = (err: unknown) => {
+  const http = httpError(err);
+  if (http) return http.status >= 400 && http.status < 500 && http.status !== 429 && HTML_BODY.test(http.body);
+  const core = coreError(err);
+  return core !== null && core.status !== 429 && CORE_HTML_REFUSAL.test(core.message);
+};
 
 /** A busy server comes first: it says nothing about the link, the file or the room. */
 const withBusy = (lines: Lines): Lines => (err) => busy(err) ?? lines(err);
@@ -129,10 +151,33 @@ const OPERATIONS: Record<ErrorOperation, Lines> = {
  * shown as written; anything else goes to the console, and the screen gets the operation's line or a shared one.
  * `npm run audit:error-text` fails on screen code that reads an error's text anywhere else.
  */
+// @story web.error-text
 export function errorText(err: unknown, operation: ErrorOperation): string {
   if (err instanceof UserFacingError) return err.message;
   console.warn(`Huddo: ${operation} failed:`, err);
-  return OPERATIONS[operation](err) ?? sharedText(err);
+  if (browserUnsupported(err)) return UNSUPPORTED_BROWSER_TEXT;
+  if ((operation === "join" || SIGN_IN.has(operation)) && proxyRefusal(err)) return OFFLINE_TEXT;
+  const lines = OPERATIONS[operation](err);
+  if (lines) return lines;
+  if (operation === "join") return joinText(err);
+  return SIGN_IN.has(operation) ? signInText(err) : sharedText(err);
+}
+
+/** Signing in keeps the server's sentences written for people; anything else sends the person to support. */
+const SIGN_IN: ReadonlySet<ErrorOperation> = new Set(["account", "send-code", "sms"]);
+
+/** Words of a protocol failure, not a sentence for people. */
+const TECHNICAL = /\b(?:invalid|signature|algorithm|bytes|nonce|subkey|timestamp|cert|token|payload|decode|parse)\b/i;
+
+/** Joining shows only its own lines, the connection and a pause; anything else sends the person to support. */
+function joinText(err: unknown): string {
+  const shared = sharedText(err);
+  return shared === OFFLINE_TEXT || shared === TOO_MANY_TEXT ? shared : CONTACT_SUPPORT_TEXT;
+}
+
+function signInText(err: unknown): string {
+  const shared = sharedText(err);
+  return shared === RETRY_TEXT || TECHNICAL.test(shared) ? CONTACT_SUPPORT_TEXT : shared;
 }
 
 function sharedText(err: unknown): string {
@@ -151,6 +196,7 @@ function sharedText(err: unknown): string {
   if (err instanceof TypeError && !NETWORK_TYPE_ERROR.test(err.message)) return RETRY_TEXT;
   if (err instanceof TypeError || core?.code === "network_unavailable") return OFFLINE_TEXT;
   if (core?.status === 429) return TOO_MANY_TEXT;
+  if (core?.status === 401 && CLOCK_REASONS.has(/\breason=(\w+)/.exec(core.message)?.[1] ?? "")) return CONTACT_SUPPORT_TEXT;
   // Their messages are the request line and the runtime's code, which mean nothing to a person.
   if (core || (err instanceof Error && err.name === "UnknownOutcomeError")) return RETRY_TEXT;
   // Anything else is an Error we didn't word for people (sentences we did are UserFacingErrors), so its text stays in

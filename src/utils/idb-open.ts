@@ -1,3 +1,5 @@
+import { lateTolerantTimeout } from "./late-timeout";
+
 export class IdbOpenTimeoutError extends Error {
   constructor(dbName: string, ms: number) {
     super(`indexedDB.open("${dbName}") did not settle within ${ms}ms`);
@@ -14,6 +16,12 @@ export class IdbRequestTimeoutError extends Error {
   }
 }
 
+export const IDB_WATCHDOG_CEILING_MS = 20_000;
+
+function watchdog(ms: number, onTimeout: () => void): () => void {
+  return lateTolerantTimeout(ms, IDB_WATCHDOG_CEILING_MS, onTimeout);
+}
+
 function bounded<T>(
   what: string,
   ms: number,
@@ -21,15 +29,15 @@ function bounded<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let done = false;
-    const timer = setTimeout(() => {
+    const stop = watchdog(ms, () => {
       if (done) return;
       done = true;
       reject(new IdbRequestTimeoutError(what, ms));
-    }, ms);
+    });
     const once = <A>(fn: (a: A) => void) => (a: A) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      stop();
       fn(a);
     };
     attach(once(resolve), once(reject));
@@ -78,12 +86,12 @@ export function openIdb(
       let settled = false;
       const req = indexedDB.open(name, version);
 
-      const timer = setTimeout(() => {
+      const stop = watchdog(timeoutMs, () => {
         if (settled) return;
         settled = true;
         if (n < retries) resolve(attempt(n + 1));
         else reject(new IdbOpenTimeoutError(name, timeoutMs));
-      }, timeoutMs);
+      });
 
       req.onupgradeneeded = () => options.onUpgradeNeeded?.(req.result, req);
       req.onsuccess = () => {
@@ -92,7 +100,7 @@ export function openIdb(
           return;
         }
         settled = true;
-        clearTimeout(timer);
+        stop();
         const db = req.result;
         db.onversionchange = () => {
           db.close();
@@ -103,7 +111,7 @@ export function openIdb(
       req.onerror = () => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        stop();
         reject(req.error ?? new Error(`indexedDB.open("${name}") failed`));
       };
       req.onblocked = () => {};

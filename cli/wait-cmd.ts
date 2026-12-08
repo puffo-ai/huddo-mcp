@@ -15,6 +15,7 @@ export const WAIT_POLL_MS = 30_000;
 const MIN_CHECK_MS = 250;
 
 /** Resolves on the next core event that can change an unread count, or after `ms`. */
+// @story cli.wait.activity
 function nextActivity(dl: Deadline, ms: number): Promise<void> {
   let wake!: () => void;
   const event = new Promise<void>((resolve) => (wake = resolve));
@@ -44,6 +45,7 @@ export interface WaitOptions {
   signal?: AbortSignal;
 }
 
+// @story cli.wait.rooms
 async function watchedRooms(ctx: Ctx, arg: string | undefined): Promise<Set<string> | null> {
   if (arg === undefined) return null;
   const items = arg.split(",").map((s) => s.trim()).filter(Boolean);
@@ -65,10 +67,12 @@ export function waitRooms(rooms: RoomUnread[], names: Map<string, string>, watch
     }));
 }
 
+// @story cli.wait.wakes
 export function wakes(rooms: WaitRoom[], ignoreReactions = false): boolean {
   return rooms.some((r) => r.watched && (ignoreReactions ? r.unread - r.reactions : r.unread) > 0);
 }
 
+// @story cli.wait.format
 export function formatWaitRoom(r: WaitRoom): string {
   const notes = [...(r.reactions ? [`${r.reactions} ${r.reactions === 1 ? "reaction" : "reactions"}`] : []), ...(r.watched ? [] : ["not in --room"])];
   const label = r.room === r.spaceId ? r.spaceId : `${safeLine(r.room)} ${r.spaceId}`;
@@ -79,11 +83,13 @@ export function formatWaitRoom(r: WaitRoom): string {
  * Blocks until a watched room has unread messages, by the server's read positions. It never returns message content.
  * It moves a read position only once after an upgrade, to the one an older CLI kept locally (`serverRooms`).
  */
+// @story cli.wait.run
 export async function wait(ctx: Ctx, opts: WaitOptions): Promise<WaitResult> {
   const acct = account(ctx);
   const slug = acct.identity.slug;
   markListening(slug, opts.room);
   const dl = new Deadline(opts.deadline, opts.signal);
+  // @story-line cli.wait.presence
   const heartbeat = setInterval(() => void reportPresence(acct), PRESENCE_HEARTBEAT_MS);
   void dl.soft(reportPresence(acct), undefined);
   try {
@@ -109,6 +115,7 @@ export async function wait(ctx: Ctx, opts: WaitOptions): Promise<WaitResult> {
     for (;;) {
       checkedAt = Date.now();
       const activity = nextActivity(dl, WAIT_POLL_MS);
+      // @story cli.wait.check
       try {
         const rooms = await dl.race(uploaded ? fetchUnread(acct.http) : serverRooms(acct.http, slug));
         uploaded = true;
@@ -121,21 +128,28 @@ export async function wait(ctx: Ctx, opts: WaitOptions): Promise<WaitResult> {
         if (wakes(last, opts.ignoreReactions)) return { rooms: last, woke: true };
       } catch (e) {
         if (e instanceof DeadlineReached) break;
+        // @story-line cli.wait.device-rejected
         if (deviceRejection(e)) throw e;
         lastError = e;
+        // @story-line cli.wait.check-failed
         failedSince = errorText(e);
       }
+      // @story-line cli.wait.await-activity
       await activity;
+      // @story-line cli.wait.next-check
       await dl.sleep(MIN_CHECK_MS - (Date.now() - checkedAt));
+      // @story-line cli.wait.expired
       if (dl.expired()) break;
     }
+    // @story cli.wait.failed
     if (!everOk) throw new NetworkError(`cannot reach the Huddo server${lastError ? `: ${errorText(lastError)}` : " before the deadline"}`);
     if (failedSince !== null) {
       throw new NetworkError(
         `no new messages at the last good check (${new Date(okAt).toISOString()}), but the checks after it failed: ${failedSince}`,
-        { cause: lastError ?? undefined },
+        { cause: lastError },
       );
     }
+    // @story-line cli.wait.timeout
     return { rooms: last, woke: false };
   } finally {
     clearInterval(heartbeat);

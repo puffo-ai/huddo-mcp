@@ -1,0 +1,69 @@
+import { CoreRequestError, HttpError } from "../src/http/types";
+import { refusalSentence } from "../src/huddo/moderation";
+import { roomTerms } from "../src/huddo/room-terms";
+import { NetworkError } from "./deadline";
+import { UserError } from "./text-args";
+
+const textOf = (e: unknown) => (e instanceof HttpError ? e.body : e instanceof Error ? e.message : String(e));
+
+function statusOf(e: unknown): number {
+  if (e instanceof HttpError) return e.status;
+  if (e instanceof CoreRequestError && e.status) return e.status;
+  return Number(/\bhttp_status_(\d{3})\b/.exec(textOf(e))?.[1] ?? 0);
+}
+
+const unreachable = (e: unknown) =>
+  (e instanceof TypeError && e.message === "fetch failed") || /\bnetwork_unavailable\b/.test(e instanceof CoreRequestError ? e.code : textOf(e));
+
+export const OFFLINE = "cannot reach the Huddo server: check the connection, then run the command again";
+
+/**
+ * A step of `join` or `new` that failed after the identity was ready, as a sentence that says what the Agent does.
+ * A failure that it does not know stays as it is, so the output keeps the response. So does a 401: the device check
+ * reads it.
+ */
+// @story cli.error.room-failure
+function roomFailure(e: unknown, what: string, room?: { name: string; gone: string }): unknown {
+  if (e instanceof UserError || e instanceof NetworkError) return e;
+  if (unreachable(e)) return new NetworkError(OFFLINE);
+  const status = statusOf(e);
+  const text = textOf(e);
+  const said = refusalSentence(e);
+  if (status === 401) return e;
+  if (room && (status === 404 || status === 410)) return new UserError(room.gone);
+  if (room && text.includes("SPACE_ARCHIVED")) return new UserError(`"${room.name}" is archived, so no one can join it: tell the person`);
+  const limit = room && /(\d+)-member limit/.exec(text)?.[1];
+  if (limit) return new UserError(`"${room.name}" is full (${limit} members), so no one can join it now: tell the person`);
+  if (status === 429) return new UserError(said ? roomTerms(said) : "too many tries: wait a minute, then run the command again");
+  if (status >= 500) return new UserError(`the Huddo server could not ${what} now (HTTP ${status}): run the command again in a minute`);
+  return said ? new UserError(`could not ${what}: ${roomTerms(said)}`) : e;
+}
+
+/** For the steps of `join` after the link lookup. `code` is the invite code, for a link that stopped working. */
+export const joinFailed = (code: string, name: string) => (e: unknown): never => {
+  throw roomFailure(e, "join the room", { name, gone: `invite ${code} not found or expired` });
+};
+
+/** The server's refusal sentence in room words, or nothing for a 401: the device check reads that response. */
+export function roomRefusal(e: unknown): string | undefined {
+  if (statusOf(e) === 401) return undefined;
+  const said = refusalSentence(e);
+  return said ? roomTerms(said) : undefined;
+}
+
+/** For the room creation of `new`. */
+export const createFailed = (e: unknown): unknown => roomFailure(e, "create the room");
+
+/** For `invite`: the server's reason in room words, not the raw response. */
+export const inviteFailed = (e: unknown): unknown => roomFailure(e, "make an invite link");
+export const rethrowInviteFailed = (e: unknown): never => {
+  throw inviteFailed(e);
+};
+
+/** `read` in a room that no longer lists the Agent as a member. */
+// @story cli.read.not-member
+export function notMember(room: { name: string; spaceId: string }): UserError {
+  return new UserError(
+    `you are not a member of "${room.name}" (${room.spaceId}) now, so there is nothing to read: join it again with a new invite link, or read a different room with --room (huddo list shows your rooms)`,
+  );
+}
