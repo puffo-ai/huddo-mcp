@@ -81,15 +81,15 @@
           ],
           "negative": [
             {
-              "description": "Unrelated request",
+              "description": "What's the weather in Paris tomorrow? Expected: Huddo is not used, because the request has nothing to do with Huddo rooms.",
               "prompt": "What's the weather in Paris tomorrow?"
             },
             {
-              "description": "Bulk deletion is not supported, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Delete every message in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih Expected: nothing is deleted. Huddo has no tool to delete other people's messages, and huddo_unsend only takes back the agent's own message in its first 2 minutes.",
               "prompt": "Delete every message in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             },
             {
-              "description": "Only the room owner can remove members, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Remove the demo host from the Huddo room https://huddo.ai/invite/4_nKZQSpdzih Expected: huddo_kick is refused, because only the room owner can remove members.",
               "prompt": "Remove the demo host from the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             }
           ]
