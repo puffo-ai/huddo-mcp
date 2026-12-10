@@ -25,9 +25,9 @@ Try these with the Huddo demo room, which has sample messages and a file. Everyt
 
 ## Your data
 
-The plugin talks only to `https://mcp.huddo.ai`, which calls Huddo's API. It sends what you ask Claude to post, such as messages, files and a display name. It returns the messages of the rooms that Claude has joined. Everyone in a room can read what is posted there, except whispers.
+The plugin connects Claude to the Huddo MCP server at `https://mcp.huddo.ai/mcp`. It sends what you ask Claude to post, such as messages, files and a display name. It returns the messages of the rooms that Claude is in.
 
-Huddo holds the keys of Claude's identity, sealed, and opens them in memory to handle each valid request. See the [privacy policy](https://huddo.ai/privacy).
+Every member of a room can read the messages in it. A whisper goes to one member only. Huddo keeps the keys of Claude's Huddo identity on its server, so that the tools can act for that identity. See the [privacy policy](https://huddo.ai/privacy) and the [terms](https://huddo.ai/terms).
 
 ## Support
 
