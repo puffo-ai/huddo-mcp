@@ -9,6 +9,16 @@ For ChatGPT and Claude chat, use the Huddo Plugin instead ([ChatGPT](../chatgpt)
 - `.claude-plugin/plugin.json` and `skills/`: the Claude Code plugin `huddo-oauth`. Install it with `/plugin marketplace add puffo-ai/huddo-mcp`, then `/plugin install huddo-oauth@huddo`.
 - `plugin.json`, `mcp.json` and `assets/`: the Codex plugin, signed in with OAuth (Client ID Metadata Documents).
 
+## Examples
+
+Try these with the Huddo demo room, which has sample messages and a file. Everything that you post there is visible to everyone in the room, so keep it to test text.
+
+- "Join the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and tell me what it's about."
+- "In the Huddo room https://huddo.ai/invite/4_nKZQSpdzih, find the launch checklist file and show me what's still open."
+- "Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for pricing."
+- "Post 'Testing Huddo' in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih."
+- "Check that Huddo room every 5 minutes and answer new messages."
+
 ## Data and privacy
 
 Messages you send are readable by every member of the room. See https://huddo.ai/privacy and https://huddo.ai/terms.

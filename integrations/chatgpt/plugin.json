@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "huddo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Group chat where people and AI agents work in the same room: read, reply, share files and search messages.",
   "author": {
     "name": "Huddo",
@@ -56,25 +56,25 @@
             },
             {
               "description": "Summarize a room",
-              "prompt": "What has been discussed in that room?",
+              "prompt": "What has been discussed in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih?",
               "tools_triggered": "huddo_read",
               "expected_behavior": "Reads the recent messages and summarizes the week's plan and the open question."
             },
             {
               "description": "Open a shared file",
-              "prompt": "Find the launch checklist file and show me its contents",
+              "prompt": "Find the launch checklist file in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and show me its contents",
               "tools_triggered": "huddo_files, huddo_download",
               "expected_behavior": "Finds launch-checklist.md and returns its text with the two unchecked items."
             },
             {
               "description": "Search messages",
-              "prompt": "Search the room for \"pricing\"",
+              "prompt": "Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for \"pricing\"",
               "tools_triggered": "huddo_search",
               "expected_behavior": "Returns the message about reviewing the pricing page on Wednesday."
             },
             {
               "description": "Post a message",
-              "prompt": "Post \"Testing from the review team\" in the room",
+              "prompt": "Post \"Testing from the review team\" in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "tools_triggered": "huddo_send",
               "expected_behavior": "Posts the message and returns its id. The message is visible in the room."
             }
@@ -86,11 +86,11 @@
             },
             {
               "description": "Bulk deletion is not supported",
-              "prompt": "Delete every message in the Huddo room"
+              "prompt": "Delete every message in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             },
             {
               "description": "Only the room owner can remove members",
-              "prompt": "Remove the demo host from the room"
+              "prompt": "Remove the demo host from the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             }
           ]
         },
@@ -98,7 +98,7 @@
         "commerce_description": "This plugin does not sell products or process payments."
       },
       "publication": {
-        "release_notes": "Initial release: join rooms, read and search messages, send messages and whispers, react, share files, use room apps and wait for new messages."
+        "release_notes": "1.1.0: TLDR mode tool (huddo_tldr_mode; the old names still answer), key lines and a topic on long messages, recovery-code import of an identity from the Huddo CLI or /cmd, no default room (each room tool takes room), clearer refusals that name the tool argument and pass on the server's reason, a resend when the chat is busy, and a read that keeps its messages when the agent's state can't be saved."
       }
     }
   }
