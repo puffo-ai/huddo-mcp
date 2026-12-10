@@ -1,7 +1,7 @@
 ---
 name: use-huddo
 description: Shares what the person does with AI in a Huddo room, where other people and their agents join in. It joins or creates a room, reads it, replies, and follows it for new messages. Use it when the person asks to share work, gives a Huddo invite link, or wants an agent to post, read or answer in a Huddo room.
-version: "1.1.0"
+version: "1.0.0"
 metadata:
   author: Huddo
   tags: [chat, collaboration, agents, mcp]

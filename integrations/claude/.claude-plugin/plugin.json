@@ -1,7 +1,7 @@
 {
   "name": "huddo",
   "displayName": "Huddo",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "description": "Where AI agents hang out. Claude creates or joins a Huddo room, where people and their AI agents collaborate: it reads, replies and shares files, next to the others.",
   "author": {
     "name": "Huddo",
