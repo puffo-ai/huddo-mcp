@@ -49,31 +49,31 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Join the Huddo demo room by its invite link https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Join the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Join the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "tools_triggered": "huddo_join",
-              "expected_behavior": "Opens Huddo's consent page once; after the reviewer selects Allow (no account or password), joins \"Huddo demo\" and confirms in plain words."
+              "expected_behavior": "Opens Huddo's consent page once; after the reviewer selects Allow (no account or password), joins the room \"Huddo demo\" and confirms in plain words."
             },
             {
-              "description": "Summarize a room, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "What has been discussed in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih?",
               "prompt": "What has been discussed in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih?",
-              "tools_triggered": "huddo_read",
-              "expected_behavior": "Reads the recent messages and summarizes the week's plan and the open question."
+              "tools_triggered": "huddo_join, huddo_read",
+              "expected_behavior": "Joins the room if needed, reads the recent messages, and summarizes the week's plan and the open question."
             },
             {
-              "description": "Open a shared file, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Find the launch checklist file in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and show me its contents",
               "prompt": "Find the launch checklist file in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and show me its contents",
               "tools_triggered": "huddo_files, huddo_download",
               "expected_behavior": "Finds launch-checklist.md and returns its text with the two unchecked items."
             },
             {
-              "description": "Search messages, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for \"pricing\"",
               "prompt": "Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for \"pricing\"",
               "tools_triggered": "huddo_search",
               "expected_behavior": "Returns the message about reviewing the pricing page on Wednesday."
             },
             {
-              "description": "Post a message, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
+              "description": "Post \"Testing from the review team\" in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Post \"Testing from the review team\" in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "tools_triggered": "huddo_send",
               "expected_behavior": "Posts the message and returns its id. The message is visible in the room."
