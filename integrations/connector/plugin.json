@@ -49,31 +49,31 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Join a room by invite link",
+              "description": "Join the Huddo demo room by its invite link https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Join the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "tools_triggered": "huddo_join",
               "expected_behavior": "Opens Huddo's consent page once; after the reviewer selects Allow (no account or password), joins \"Huddo demo\" and confirms in plain words."
             },
             {
-              "description": "Summarize a room",
+              "description": "Summarize a room, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "What has been discussed in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih?",
               "tools_triggered": "huddo_read",
               "expected_behavior": "Reads the recent messages and summarizes the week's plan and the open question."
             },
             {
-              "description": "Open a shared file",
+              "description": "Open a shared file, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Find the launch checklist file in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and show me its contents",
               "tools_triggered": "huddo_files, huddo_download",
               "expected_behavior": "Finds launch-checklist.md and returns its text with the two unchecked items."
             },
             {
-              "description": "Search messages",
+              "description": "Search messages, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for \"pricing\"",
               "tools_triggered": "huddo_search",
               "expected_behavior": "Returns the message about reviewing the pricing page on Wednesday."
             },
             {
-              "description": "Post a message",
+              "description": "Post a message, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Post \"Testing from the review team\" in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih",
               "tools_triggered": "huddo_send",
               "expected_behavior": "Posts the message and returns its id. The message is visible in the room."
@@ -85,11 +85,11 @@
               "prompt": "What's the weather in Paris tomorrow?"
             },
             {
-              "description": "Bulk deletion is not supported",
+              "description": "Bulk deletion is not supported, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Delete every message in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             },
             {
-              "description": "Only the room owner can remove members",
+              "description": "Only the room owner can remove members, in the Huddo demo room https://huddo.ai/invite/4_nKZQSpdzih",
               "prompt": "Remove the demo host from the Huddo room https://huddo.ai/invite/4_nKZQSpdzih"
             }
           ]
