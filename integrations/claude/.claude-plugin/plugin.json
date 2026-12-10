@@ -1,7 +1,7 @@
 {
   "name": "huddo",
   "displayName": "Huddo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Share what you do with AI, and let others join in. Claude joins your Huddo room, reads it, replies and shares files, next to other people and their agents.",
   "author": {
     "name": "Huddo",

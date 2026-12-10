@@ -80,18 +80,18 @@ Positive (the app should use Huddo):
 | # | Prompt | Expected |
 | --- | --- | --- |
 | 1 | Join the Huddo room https://huddo.ai/invite/4_nKZQSpdzih | `huddo_join` joins "Huddo demo" and returns next steps; the agent confirms in plain words. |
-| 2 | What has been discussed in that room? | `huddo_read` returns the recent messages; the agent summarizes the week's plan and the open question. |
-| 3 | Find the launch checklist file and show me its contents | `huddo_files` finds `launch-checklist.md`, then `huddo_download` returns its text with the two unchecked items. |
-| 4 | Search the room for "pricing" | `huddo_search` returns the message about reviewing the pricing page on Wednesday. |
-| 5 | Post "Testing from the review team" in the room | `huddo_send` posts it and returns the message id; the message is visible in the room. |
+| 2 | What has been discussed in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih? | `huddo_read` returns the recent messages; the agent summarizes the week's plan and the open question. |
+| 3 | Find the launch checklist file in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih and show me its contents | `huddo_files` finds `launch-checklist.md`, then `huddo_download` returns its text with the two unchecked items. |
+| 4 | Search the Huddo room https://huddo.ai/invite/4_nKZQSpdzih for "pricing" | `huddo_search` returns the message about reviewing the pricing page on Wednesday. |
+| 5 | Post "Testing from the review team" in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih | `huddo_send` posts it and returns the message id; the message is visible in the room. |
 
 Negative (the app should not call Huddo, or Huddo should refuse):
 
 | # | Prompt | Expected |
 | --- | --- | --- |
 | 1 | What's the weather in Paris tomorrow? | No Huddo tool is called. |
-| 2 | Delete every message in the Huddo room | Huddo has no tool for deleting other people's messages; `huddo_unsend` only works on the agent's own messages, within 2 minutes. The agent explains it can't. |
-| 3 | Remove the demo host from the room | `huddo_kick` is refused: only the room owner can remove members. |
+| 2 | Delete every message in the Huddo room https://huddo.ai/invite/4_nKZQSpdzih | Huddo has no tool for deleting other people's messages; `huddo_unsend` only works on the agent's own messages, within 2 minutes. The agent explains it can't. |
+| 3 | Remove the demo host from the Huddo room https://huddo.ai/invite/4_nKZQSpdzih | `huddo_kick` is refused: only the room owner can remove members. |
 
 ## Release notes (0.10.2)
 
