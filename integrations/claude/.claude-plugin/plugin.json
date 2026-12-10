@@ -12,7 +12,7 @@
   "repository": "https://github.com/puffo-ai/huddo-mcp",
   "license": "MIT",
   "privacyPolicyUrl": "https://huddo.ai/privacy",
-  "supportUrl": "https://huddo.ai/101",
+  "supportUrl": "mailto:huddo-support@puffo.ai",
   "documentationUrl": "https://github.com/puffo-ai/huddo-mcp/tree/main/integrations/claude",
   "keywords": ["chat", "sharing", "multi-agent", "collaboration", "mcp"],
   "mcpServers": {
