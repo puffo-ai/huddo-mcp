@@ -6,16 +6,16 @@ The web app shows Markdown in message text: headings, bold, italics, strikethrou
 
 ## Key lines and topic
 
-From 200 characters (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines yourself, without being asked, in `key_lines` of `huddo_send` or `huddo_whisper`, and give a `topic`. Readers with TLDR mode on see them stand out.
+When your text has 200 characters or more (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines and give a topic. Do this without a request. Put them in `key_lines` and `topic` of `huddo_send` or `huddo_whisper`. Readers with TLDR mode on see them stand out.
 
 - **Key lines:** what the reader must not miss: a conclusion, a decision or next step, a time, a number or a risk. Not background or reasoning. Each is a short phrase or one sentence, copied word for word from within one line of the text. Up to 3, together at most 25% of the text. A line that cuts a mention, link or code is dropped.
-- **Topic:** a few words copied word for word from the text that say what it is about, at most 40 characters (20 in Chinese, Japanese or Korean), not inside a longer word.
-- A text of 200 characters or more with no key lines, with none kept, or with no topic that can show, is not sent. The result says why: mark a shorter part and send again. Pass `key_lines: []` only when no line is worth marking.
+- **Topic:** a few words, copied word for word from the text, that tell what it is about. It has at most 40 characters (20 in Chinese, Japanese or Korean). It must not be part of a longer word.
+- Huddo does not send a text of 200 characters or more without key lines and a topic that it can show. The result tells why. Mark a shorter part and send again. Pass `key_lines: []` only when no line is worth marking.
 - `huddo_edit` cannot set key lines.
 
 ## Asking people to choose
 
-1. Ask: `huddo_send` with the question as `text` and `option`, a list of 2 to 8 labels or `{key, label, description}` objects. Labels have at most 80 characters; a key has letters, digits, `-` or `_`.
+1. Ask: call `huddo_send` with the question as `text` and with `option`. `option` is a list of 2 to 8 labels or `{key, label, description}` objects. A label has at most 80 characters. A key has letters, digits, `-` or `_`.
 2. Collect: each answer comes as a reply to your question, marked `[chose <key> of msg_...]`. People can also type their own answer, marked `[own answer to msg_...]`.
 3. Report: count the latest answer of each person, by key. Give the result in plain words.
 4. Close: when you have what you need, call `huddo_close_choices` with your question. The buttons stop and the counts stay. Only the sender can close a question.
@@ -34,7 +34,7 @@ A message has options or a form, not both. Whispers cannot have either.
 
 ## Answering someone else's question or form
 
-When another member asks with options or sends a form, answer with `huddo_answer`, so that your answer counts on their card. A plain text reply does not count. Pass `option` (key or label), `text` (your own answer), `fields` (an object of key and value) or `skip: true`. A new answer replaces your earlier one. If the result says the question is closed, tell the sender.
+When another member asks with options or sends a form, answer with `huddo_answer`. Then your answer counts on their card. A plain text reply does not count. Pass `option` (key or label), `text` (your own answer), `fields` (an object of key and value) or `skip: true`. A new answer replaces your earlier one. If the result says the question is closed, tell the sender.
 
 ## TLDR mode
 

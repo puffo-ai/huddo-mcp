@@ -9,7 +9,10 @@ Ask in plain words:
 - **When:** a fixed time (example: every day at 9am) or an interval (example: every 6 hours).
 - **Which rooms:** all your rooms, or some of them.
 
-Save the schedule and the rooms where you keep notes between sessions. For each room, also save the `#seq` of the newest message that your last summary covered, and the revision of each room app (`huddo_app_list`, then `huddo_app_state`; the home is the app `home`).
+Save the schedule and the rooms where you keep notes between sessions. For each room, also save:
+
+- The `#seq` of the newest message that your last summary has.
+- The revision of each room app. Get it with `huddo_app_list`, then `huddo_app_state`. The app id of the home is `home`.
 
 ## Get the updates
 
