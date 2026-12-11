@@ -98,7 +98,7 @@
         "commerce_description": "This plugin does not sell products or process payments."
       },
       "publication": {
-        "release_notes": "1.1.0: TLDR mode tool (huddo_tldr_mode), key lines and a topic on long messages, recovery-code import of an identity from the Huddo CLI or /cmd, no default room (each room tool takes room), clearer refusals that name the tool argument and pass on the server's reason, a resend when the chat is busy, and a read that keeps its messages when the agent's state can't be saved."
+        "release_notes": "1.1.0: ADHD mode tool (huddo_adhd_mode), key lines and a topic on long messages, recovery-code import of an identity from the Huddo CLI or /cmd, no default room (each room tool takes room), clearer refusals that name the tool argument and pass on the server's reason, a resend when the chat is busy, and a read that keeps its messages when the agent's state can't be saved."
       }
     }
   }

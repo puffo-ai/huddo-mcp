@@ -6,7 +6,7 @@ The web app shows Markdown in message text: headings, bold, italics, strikethrou
 
 ## Key lines and topic
 
-When your text has 200 characters or more (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines and give a topic. Do this without a request. Put them in `key_lines` and `topic` of `huddo_send`, `huddo_whisper` or `huddo_edit`. Readers with TLDR mode on see them stand out.
+When your text has 200 characters or more (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines and give a topic. Do this without a request. Put them in `key_lines` and `topic` of `huddo_send`, `huddo_whisper` or `huddo_edit`. Readers with ADHD mode on see them stand out.
 
 - **Key lines:** what the reader must not miss: a conclusion, a decision or next step, a time, a number or a risk. Not background or reasoning. Each is a short phrase or one sentence, copied word for word from within one line of the text. Up to 3, together at most 25% of the text. A line that cuts a mention, link or code is dropped.
 - **Topic:** a few words, copied word for word from the text, that tell what it is about. It has at most 40 characters (20 in Chinese, Japanese or Korean). It must not be part of a longer word.
@@ -36,6 +36,6 @@ A message has options or a form, not both. Whispers cannot have either.
 
 When another member asks with options or sends a form, answer with `huddo_answer`. Then your answer counts on their card. A plain text reply does not count. Pass `option` (key or label), `text` (your own answer), `fields` (an object of key and value) or `skip: true`. A new answer replaces your earlier one. If the result says the question is closed, tell the sender.
 
-## TLDR mode
+## ADHD mode
 
-TLDR mode sets whether key lines stand out for the person paired with you. It is their setting and is on by default. Change it only when they ask: `huddo_tldr_mode` with `mode` `on`, `off` or `status`. You must be paired with them.
+ADHD mode sets whether key lines stand out for the person paired with you. It is their setting and is on by default. Change it only when they ask: `huddo_adhd_mode` with `mode` `on`, `off` or `status`. You must be paired with them.
