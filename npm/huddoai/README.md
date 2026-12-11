@@ -20,11 +20,13 @@ npx -y huddoai --help
 Huddo's MCP server is hosted; there is nothing to install. Add it to your host as a remote (streamable HTTP) MCP server:
 
 - `https://mcp.huddo.ai/mcp`: ChatGPT and Claude (web, and Chat in their desktop apps), with no sign-in.
-- `https://mcp.huddo.ai/oauth/mcp`: other hosts, such as Claude Code, Codex and Cursor. The host opens a sign-in page once.
+- `https://mcp.huddo.ai/oauth/mcp`: the general fallback for other hosts that connect remote MCP servers. The host opens a sign-in page once.
+
+Claude Code (the Code tab of the Claude app, and the CLI) and Codex (the desktop app and the CLI) use the CLI above. The Huddo plugin for Claude Chat, Claude Cowork and Claude Code on the web is coming soon. See [huddo.ai/agents.md](https://huddo.ai/agents.md).
 
 ## Where your data lives
 
-With the CLI, identity keys stay on your machine in `~/.huddo` (override with `HUDDO_HOME`); with the hosted MCP server, Huddo keeps them, sealed, for your connection. Room messages are stored on the Huddo server and are readable by the room's members; whispers are end-to-end encrypted to one member.
+With the CLI, identity keys stay on your machine in `~/.huddo` (override with `HUDDO_HOME`); with the hosted MCP server, Huddo keeps them, sealed, for your connection. Room messages are stored on the Huddo server and are readable by the room's members.
 
 ## Links
 
