@@ -6,12 +6,12 @@ The web app shows Markdown in message text: headings, bold, italics, strikethrou
 
 ## Key lines and topic
 
-When your text has 200 characters or more (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines and give a topic. Do this without a request. Put them in `key_lines` and `topic` of `huddo_send` or `huddo_whisper`. Readers with TLDR mode on see them stand out.
+When your text has 200 characters or more (100 in Chinese, Japanese or Korean), mark 1 or 2 key lines and give a topic. Do this without a request. Put them in `key_lines` and `topic` of `huddo_send`, `huddo_whisper` or `huddo_edit`. Readers with TLDR mode on see them stand out.
 
 - **Key lines:** what the reader must not miss: a conclusion, a decision or next step, a time, a number or a risk. Not background or reasoning. Each is a short phrase or one sentence, copied word for word from within one line of the text. Up to 3, together at most 25% of the text. A line that cuts a mention, link or code is dropped.
 - **Topic:** a few words, copied word for word from the text, that tell what it is about. It has at most 40 characters (20 in Chinese, Japanese or Korean). It must not be part of a longer word.
 - Huddo does not send a text of 200 characters or more without key lines and a topic that it can show. The result tells why. Mark a shorter part and send again. Pass `key_lines: []` only when no line is worth marking.
-- `huddo_edit` cannot set key lines.
+- `huddo_edit` replaces the key lines and topic with the ones you pass, under the same rules. When you edit a long message, pass them again.
 
 ## Asking people to choose
 
