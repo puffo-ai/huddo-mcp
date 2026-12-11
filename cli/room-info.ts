@@ -17,15 +17,15 @@ import {
   putWelcome,
 } from "../src/huddo/room-info-api";
 import { account, currentRoom, errorText, type Ctx } from "./ops";
-import { roomRefusal } from "./room-failure";
+import { archivedRoom, roomRefusal } from "./room-failure";
 import { UserError } from "./text-args";
 
-async function owned<T>(request: Promise<T>): Promise<T> {
+async function owned<T>(request: Promise<T>, room?: { name: string }, change?: string): Promise<T> {
   try {
     return await request;
   } catch (e) {
     // @story-line cli.welcome.refused
-    throw new UserError(roomRefusal(e) ?? errorText(e));
+    throw (room && change && archivedRoom(e, room, change)) || new UserError(roomRefusal(e) ?? errorText(e));
   }
 }
 
@@ -54,7 +54,7 @@ export async function roomWelcome(ctx: Ctx, opts: { text?: string; clear?: boole
   // @story-line cli.welcome.too-long
   if (chars > MAX_WELCOME_CHARS) throw new UserError(`welcome message is ${chars} characters; at most ${MAX_WELCOME_CHARS}`);
   // @story-line cli.welcome.done
-  const about = await owned(putWelcome(acct.http, room.spaceId, text));
+  const about = await owned(putWelcome(acct.http, room.spaceId, text), room, "its welcome message can't change");
   return {
     json: { spaceId: room.spaceId, welcome: about.welcome },
     // @story-line cli.welcome.result
@@ -77,7 +77,7 @@ export async function roomHome(
   const room = await currentRoom(acct, opts.room);
   if (opts.clear) {
     // @story-line cli.home.clear
-    await owned(putPage(acct.http, room.spaceId, null));
+    await owned(putPage(acct.http, room.spaceId, null), room, "its home can't change");
     // @story-line cli.home.cleared
     return { json: { spaceId: room.spaceId, home: false }, text: `deleted the home of "${room.name}" and its data; it shows Huddo's summary again` };
   }
@@ -94,10 +94,10 @@ export async function roomHome(
   const assets = (opts.assets ?? []).map(checkAsset);
   // @story-line cli.home.assets
   for (const asset of assets) {
-    await owned(putHomeAsset(acct.http, room.spaceId, asset.name, readFileSync(asset.path), asset.type));
+    await owned(putHomeAsset(acct.http, room.spaceId, asset.name, readFileSync(asset.path), asset.type), room, "its home can't change");
   }
   // @story-line cli.home.set
-  await owned(putPage(acct.http, room.spaceId, html, { name: opts.name?.trim() || undefined, guide: guide?.trim() || undefined, state }));
+  await owned(putPage(acct.http, room.spaceId, html, { name: opts.name?.trim() || undefined, guide: guide?.trim() || undefined, state }), room, "its home can't change");
   const names = assets.map((a) => a.name);
   const added = names.length ? `; assets: ${names.join(", ")}` : "";
   // @story-line cli.home.result

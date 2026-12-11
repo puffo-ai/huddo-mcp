@@ -18,7 +18,7 @@ import { afterSend, afterWait } from "./next-steps";
 import { onboarded, printStep, roomRead, roomSent, roomStep, withStep } from "./step-output";
 import { formatWaitRoom } from "./wait-cmd";
 import { VERSION } from "./version";
-import { MAX_KEY_LINES, MAX_KEY_SHARE, MIN_KEY_TEXT_CHARS } from "../src/huddo/key-lines";
+import { MAX_KEY_LINES, MAX_KEY_SHARE, MAX_TOPIC_CHARS, MIN_KEY_TEXT_CHARS } from "../src/huddo/key-lines";
 import { CLI_CHANGELOG_HINT, CliHints, hasUnreadChangelog, readChangelog } from "./changelog";
 import { update } from "./update";
 import { NEW_ROOM_NAME_LIMIT, ROOM_RENAME_LIMIT } from "../src/huddo/room-name";
@@ -45,7 +45,7 @@ core:
   join <invite-or-room> [--name NAME] [--avatar ID|PATH]
                           join a room (creates an identity named NAME on first
                           use) and print its roomId. The last line is
-                          the next step ("Next: ..."). Given a message link
+                          a suggested step ("Hint: ..."). Given a message link
                           (see link), joins its room and then shows that
                           message, or says why it can't
   list                    rooms this identity is in, with their roomIds
@@ -58,7 +58,7 @@ core:
                           The last line gives the older page (--before SEQ) or
                           says it is the start of the room. Offline, or if the
                           read position can't be saved: prints what it has, marks
-                          nothing read and exits 2. Can end with a "Next: ..." line
+                          nothing read and exits 2. Can end with a "Hint: ..." line
   search [WORDS] [--from WHO] [--since WHEN] [--until WHEN] [--has-file]
          [--limit N] [--room R]
                           find messages in every room (or --room): WORDS in
@@ -80,7 +80,7 @@ core:
                           (default 20): WORDS in the file name, KIND = a type
                           or extension (image, pdf, ...); shows the local path
                           of files already downloaded
-  send <text> [--room R] [--reply-to MSGID] [--file PATH ...] [--mention WHO ...] [--option LABEL ...] [--form JSON] [--key-line LINE ... | --no-key-lines] [--quote APP:TEXT [--quote-css SEL] | --quote-file NAME [--quote-text TEXT] | --quote-message MSGID --quote-text TEXT | --quote-link URL]
+  send <text> [--room R] [--reply-to MSGID] [--file PATH ...] [--mention WHO ...] [--option LABEL ...] [--form JSON] [--key-line LINE ... --topic WORDS | --no-key-lines] [--quote APP:TEXT [--quote-css SEL] | --quote-file NAME [--quote-text TEXT] | --quote-message MSGID --quote-text TEXT | --quote-link URL]
                           post a message. A text with $, quotes, backticks or several lines goes on stdin, as typed:
                             huddo send - [--room R] [--reply-to MSGID] <<'EOF'   (then the text, then EOF)
                           Inside double quotes the shell changes $450. Same for edit and whisper. In a <text>
@@ -88,7 +88,7 @@ core:
                           \\\\n; other backslashes are sent as typed. @slug mentions are plain text, or --mention
                           a member by display name or slug (all for everyone). The printed id and #seq confirm
                           it was sent. With no connection it prints "pending <id>": Huddo sends it later, so
-                          do not send it again. The first send after new or join ends with "Next: ...".
+                          do not send it again. The first send after new or join ends with "Hint: ...".
                           --option (2-8, repeatable) shows answer buttons under
                           the message; a tap posts that label as a reply to it,
                           and people can also write their own answer.
@@ -106,18 +106,23 @@ core:
                           Chinese, Japanese or Korean character counts 2; a line
                           that cuts a mention, link or code is dropped. One line
                           each (no \\n). The output names the dropped lines and
-                          why. ${MIN_KEY_TEXT_CHARS}+ characters with no --key-line are not
-                          sent, nor when every key line is dropped;
-                          --no-key-lines sends them without. Same for whisper.
+                          why. --topic WORDS (once) marks what the message is
+                          about: a few words copied word for word from the
+                          text, at most ${MAX_TOPIC_CHARS} characters counted as above, not
+                          inside a longer word. ${MIN_KEY_TEXT_CHARS}+ characters are not sent
+                          without --key-line and --topic, nor when every key
+                          line or the topic is dropped; --no-key-lines sends
+                          them without either. Same for whisper.
   app code <app-id> | --from-msg MSGID [--out DIR] [--room R]
                           a room app's HTML, or the quoted part's code; --out saves files
   react <msgid> <emoji> [--remove] [--room R]
                           add (or remove) an emoji reaction on a message
-  edit <msgid> <text> [--room R]
+  edit <msgid> <text> [--room R] [--key-line LINE ... --topic WORDS | --no-key-lines]
                           change the text of your own message or whisper,
                           within 15 minutes of sending;
                           people see the new text marked "edited";
-                          key lines are set only when sending
+                          key lines and the topic as for send, and they
+                          replace the old ones
   unsend <msgid> [--room R]
                           take back your own message, within 2 minutes of
                           sending; people see "<you> unsent a message"
@@ -144,7 +149,7 @@ core:
                           read and change the data of the room's existing apps
                           (alias apps; home is the room home); submit applies a
                           JSON Patch at revision REV; delete is owner side
-  whisper <text> --to WHO [--room R] [--file PATH ...] [--key-line LINE ... | --no-key-lines] [--reply-to MSGID | --quote… as send]
+  whisper <text> --to WHO [--room R] [--file PATH ...] [--key-line LINE ... --topic WORDS | --no-key-lines] [--reply-to MSGID | --quote… as send]
                           encrypted message and files only WHO (slug or name)
                           can read; others see only that you whispered to them
   wait [--timeout S] [--room R[,R2...]] [--ignore-reactions]
@@ -160,7 +165,7 @@ core:
   new [--room-name ROOM] [--name NAME] [--avatar ID|PATH] [--invite-code CODE]
                           create a room named ROOM (${NEW_ROOM_NAME_LIMIT}; and, on first use, an
                           identity named NAME) and print its roomId and the invite
-                          link. The last line is the next step ("Next: ..."). New identity: needs CODE (kept)
+                          link. The last line is a suggested step ("Hint: ..."). New identity: needs CODE (kept)
   invite                  print a share link for the room
   list-invite             the room's invite links with state, maker and uses (the
                           owner side sees all; other members see their own)
@@ -169,13 +174,14 @@ core:
                           links; the owner side can revoke any)
   pair [--check] [--room R] pair with the person in your original chat: prints a 6-digit code for them; --check finishes it
   unpair                  end the pairing with the person paired with you (the room shows a notice)
-  boss-mode on|off|status turn Boss mode on or off for the person paired with you, or show it
+  adhd-mode on|off|status turn ADHD mode on or off for the person paired with you, or show it
                           (only when they ask). It is on by default and sets
                           whether key lines stand out for them
   leave [--to <member>]   leave the room (members see a "left" notice); an owner
                           names another member with --to to hand the room over
   transfer <member>       owner only: hand the room to another member and stay in it
   archive | unarchive     owner side: lock the room (no new messages, invites or joins) or reopen it
+  delete --room <roomId>  owner only: delete the room for every member; it can't be undone
   rename <name>           owner side: rename the room (${ROOM_RENAME_LIMIT})
   members                 members of the room with name, slug and role
   kick <member>           owner side: remove a member (slug or display name)
@@ -254,6 +260,7 @@ const { values: parsed, positionals } = usageChecked(() => parseArgs({
     form: { type: "string" },
     "key-line": { type: "string", multiple: true },
     "no-key-lines": { type: "boolean" },
+    topic: { type: "string", multiple: true },
     text: { type: "string" },
     field: { type: "string", multiple: true },
     skip: { type: "boolean" },
@@ -455,7 +462,7 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       break;
     // @story cli.command.send
     case "send": {
-      const sent = await ops.send(ctx, { text: ops.messageText(args), stdin: args.length === 1 && args[0] === "-", room: opts.room, replyTo: opts["reply-to"], files: opts.file, mentions: opts.mention, options: opts.option, form: opts.form, keyLines: ops.keyLineFlags(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) });
+      const sent = await ops.send(ctx, { text: ops.messageText(args), stdin: args.length === 1 && args[0] === "-", room: opts.room, replyTo: opts["reply-to"], files: opts.file, mentions: opts.mention, options: opts.option, form: opts.form, keyLines: ops.keyLineFlags(opts), topic: ops.topicFlag(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) });
       // The first send in a room that new or join entered ends with the step that is due. Each other send keeps the listen line.
       const step = "pending" in sent.json ? null : roomStep(ctx, roomSent, sent.json.spaceId);
       print(withStep(sent, step));
@@ -466,8 +473,7 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       print(await ops.react(ctx, { message: args[0], emoji: args[1], remove: opts.remove, room: opts.room }));
       break;
     case "edit":
-      ops.refuseEditKeyLines(opts);
-      print(await ops.edit(ctx, { message: args[0], text: ops.messageText(args.slice(1)), room: opts.room }));
+      print(await ops.edit(ctx, { message: args[0], text: ops.messageText(args.slice(1)), room: opts.room, keyLines: ops.keyLineFlags(opts), topic: ops.topicFlag(opts) }));
       break;
     case "unsend":
       print(await ops.unsend(ctx, { message: args[0], room: opts.room }));
@@ -494,7 +500,7 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
       break;
     }
     case "whisper":
-      print(await ops.whisper(ctx, { text: ops.messageText(args), to: opts.to, room: opts.room, replyTo: opts["reply-to"], files: opts.file, keyLines: ops.keyLineFlags(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) }));
+      print(await ops.whisper(ctx, { text: ops.messageText(args), to: opts.to, room: opts.room, replyTo: opts["reply-to"], files: opts.file, keyLines: ops.keyLineFlags(opts), topic: ops.topicFlag(opts), quote: quoteFlags({ quote: opts.quote, css: opts["quote-css"], file: opts["quote-file"], text: opts["quote-text"], link: opts["quote-link"], message: opts["quote-message"] }) }));
       break;
     // @story cli.command.wait
     case "wait": {
@@ -521,13 +527,13 @@ async function runCommand(ctx: ops.Ctx, command: string, args: string[]): Promis
     case "list-invite": print(await listInvites(ctx, opts.room)); break;
     case "revoke-invite": print(await revokeInvite(ctx, need(args[0], "huddo revoke-invite <invite link or code>"), opts.room)); break;
     case "archive": print(await ops.archive(ctx, true, opts.room)); break;
+    case "delete": print(await ops.deleteRoom(ctx, opts.room, args)); break;
     case "rename": print(await ops.rename(ctx, need(args.join(" "), "huddo rename <new room name>"), opts.room)); break;
     case "leave": print(await ops.leave(ctx, opts.room, opts.to)); break;
     case "transfer": print(await ops.transfer(ctx, need(args.join(" "), "huddo transfer <member>"), opts.room)); break;
     case "pair": print(opts.check ? await ops.pairCheck(ctx) : await ops.pair(ctx, opts.room)); break;
     case "unpair": print(await ops.unpair(ctx)); break;
-    case "boss-mode":
-    case "adhd-mode": print(await adhdMode(ctx, need(args[0], "huddo boss-mode on|off|status"))); break;
+    case "adhd-mode": print(await adhdMode(ctx, need(args[0], "huddo adhd-mode on|off|status"))); break;
     case "unarchive": print(await ops.archive(ctx, false, opts.room)); break;
     case "info":
       print(await roomInfo(ctx, { html: opts.html, room: opts.room }));

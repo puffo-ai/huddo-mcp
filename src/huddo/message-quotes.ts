@@ -9,12 +9,14 @@ export interface FilePart {
 
 /**
  * What a message quotes: a part of an app, a file or a part of it, a link, or a part of another message's text. A
- * reply to a whole message is `reply_to_id` instead. A message has at most one.
+ * reply to a whole message is `reply_to_id` instead. A message has at most one. A whole file or a link can name the
+ * message it was shared in (`message_id`), which a click on the quote goes to; a client that doesn't know the field
+ * drops it and opens the file or link.
  */
 export type MessageQuote =
   | ({ type: "anchor" } & AppAnchor)
-  | ({ type: "file"; blob_id: string; name: string } & Partial<FilePart>)
-  | { type: "link"; url: string; title?: string }
+  | ({ type: "file"; blob_id: string; name: string; message_id?: string } & Partial<FilePart>)
+  | { type: "link"; url: string; title?: string; message_id?: string }
   | ({ type: "message"; message_id: string } & FilePart);
 
 const BLOB_ID = /^b_[A-Za-z0-9_-]{1,80}$/;
@@ -50,12 +52,13 @@ export function quoteOf(raw: unknown): MessageQuote | null {
     if (!text(q.blob_id, 84) || !BLOB_ID.test(q.blob_id) || !text(q.name, MAX_NAME)) return null;
     const file = { type: "file" as const, blob_id: q.blob_id, name: q.name };
     const part = filePartOf(q);
-    return part ? { ...file, ...part } : file;
+    // A quoted part opens at the part, so only a whole file keeps the message it was shared in.
+    return part ? { ...file, ...part } : { ...file, ...sourceOf(q) };
   }
   if (q.type === "link") {
     const url = webUrl(q.url);
     if (!url) return null;
-    return text(q.title, MAX_NAME) ? { type: "link", url, title: q.title } : { type: "link", url };
+    return { type: "link", url, ...(text(q.title, MAX_NAME) ? { title: q.title } : {}), ...sourceOf(q) };
   }
   if (q.type === "message") {
     const part = filePartOf(q);
@@ -63,6 +66,10 @@ export function quoteOf(raw: unknown): MessageQuote | null {
   }
   return null;
 }
+
+/** The message a file or link was shared in; a bad id drops only this field, not the quote. */
+// @story-line web.chat.quote-source-field
+const sourceOf = (q: Record<string, unknown>) => (validId(q.message_id) ? { message_id: q.message_id } : {});
 
 /** A file quote's part: its label and selectors, the text among them; a quote without one names the whole file. */
 function filePartOf(q: Record<string, unknown>): FilePart | null {

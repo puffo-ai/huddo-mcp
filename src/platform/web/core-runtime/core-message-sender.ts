@@ -1,7 +1,9 @@
 import { unknownOutcome } from "./protocol";
+import type { StoredMessage } from "../../../features/messages/domain/message";
 import type { CoreMessageSender, CoreSendRequest } from "../../../application/runtime/core-message-sender-port";
 import type { CoreClient } from "./client";
 import { toStoredMessage, type MessageView } from "./core-message-reader";
+import { sendEnvelopeId } from "../../../identity/primitives/wasm-crypto";
 
 const PLAIN_TEXT = "text/plain";
 
@@ -30,13 +32,29 @@ export function createCoreMessageSender(client: Pick<CoreClient, "call">): CoreM
         reply_to_id: request.replyToId ?? null,
         ...(plain ? {} : { content_type: request.contentType, content: request.content }),
       };
-      const outcome = await client.call("execute", JSON.stringify(command));
-      if (outcome.status === "unknown") throw unknownOutcome("send_message", outcome);
-      const envelope = JSON.parse(outcome.envelope) as { ok?: MessageView; err?: { code: string; message: string } };
-      if (!envelope.ok) throw new Error(`send_message: ${envelope.err?.code}: ${envelope.err?.message}`);
-      const stored = toStoredMessage(envelope.ok);
-      if (!stored) throw new Error("send_message returned a message the timeline cannot show");
-      return stored;
+      return storedRow("send_message", await execute(client, "send_message", command));
     },
+    async retry(envelopeId) {
+      const answer = await execute(client, "retry_message", { type: "retry_message", envelope_id: envelopeId });
+      // Core holds no envelope for this send, so there is nothing to replay.
+      if (answer.err?.code === "stale_local_state") return null;
+      return storedRow("retry_message", answer);
+    },
+    envelopeId: sendEnvelopeId,
   };
+}
+
+type Answer = { ok?: MessageView; err?: { code: string; message: string } };
+
+async function execute(client: Pick<CoreClient, "call">, name: string, command: object): Promise<Answer> {
+  const outcome = await client.call("execute", JSON.stringify(command));
+  if (outcome.status === "unknown") throw unknownOutcome(name, outcome);
+  return JSON.parse(outcome.envelope) as Answer;
+}
+
+function storedRow(name: string, answer: Answer): StoredMessage {
+  if (!answer.ok) throw new Error(`${name}: ${answer.err?.code}: ${answer.err?.message}`);
+  const stored = toStoredMessage(answer.ok);
+  if (!stored) throw new Error(`${name} returned a message the timeline cannot show`);
+  return stored;
 }

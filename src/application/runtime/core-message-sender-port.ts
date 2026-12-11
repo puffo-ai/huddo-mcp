@@ -9,7 +9,13 @@ export type CoreSendRequest = Readonly<{
   replyToId?: string;
 }>;
 
-export type CoreMessageSender = Readonly<{ send(request: CoreSendRequest): Promise<StoredMessage> }>;
+export type CoreMessageSender = Readonly<{
+  send(request: CoreSendRequest): Promise<StoredMessage>;
+  /** Posts the envelope core stored for this send again, so the server keeps one copy; null when core stored none. */
+  retry(envelopeId: string): Promise<StoredMessage | null>;
+  /** The envelope id core gives a send with this key, known before the send's answer comes back. */
+  envelopeId(senderSlug: string, idempotencyKey: string): string;
+}>;
 
 let installed: CoreMessageSender | null = null;
 const waiters = new Set<(sender: CoreMessageSender) => void>();

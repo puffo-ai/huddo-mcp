@@ -1,4 +1,5 @@
 import { CoreRequestError } from "../../../http/types";
+import { KEY_UNAVAILABLE_TEXT } from "../../../utils/key-slot";
 
 /** The one code for a browser that can't run Huddo's runtime; screens map it in src/huddo/error-text.ts. */
 export const BROWSER_UNSUPPORTED = "browser_unsupported";
@@ -20,8 +21,15 @@ function publish(next: BrowserFailure | null): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** A closed tab's Worker still holds the runtime's database: a browser restart frees it, another browser does not help. */
-export const storageLocked = (detail: string): boolean => /\bNoModificationAllowedError\b/.test(detail);
+/**
+ * A closed tab's Worker still holds the runtime's database, or its stored key cannot be read yet (a locked Keychain):
+ * a restart or an unlock fixes it, another browser does not help.
+ */
+/** Which of the two a start that failed this way counts (#1494), or null for any other failure. */
+export function storageLockReason(detail: string): "storage_locked" | "key_unavailable" | null {
+  if (/\bNoModificationAllowedError\b/.test(detail)) return "storage_locked";
+  return detail.includes(KEY_UNAVAILABLE_TEXT) ? "key_unavailable" : null;
+}
 
 /** Records that the runtime can't start here; `detail` is the runtime's or the probe's reason. */
 export function reportBrowserFailure(detail: string): void {

@@ -29,6 +29,21 @@ function absolute(http: PuffoHttpClient, url: string): string {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A refusal the next request may not get: the server or a proxy is busy or briefly down. */
+export const isTransientStatus = (status: number) => status >= 500 || status === 408 || status === 429;
+
+/** A blob download the server refused (`status`), or whose body didn't open (no `status`). */
+export class BlobDownloadError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "BlobDownloadError";
+  }
+}
+
 /** PUTs one part, asking for a fresh URL once if the presigned one has expired (403). */
 async function putPart(nextUrl: () => Promise<string>, body: Uint8Array): Promise<void> {
   let url = await nextUrl();
@@ -45,7 +60,7 @@ async function putPart(nextUrl: () => Promise<string>, body: Uint8Array): Promis
         url = await nextUrl();
         continue;
       }
-      if (resp.status < 500 && resp.status !== 408 && resp.status !== 429) break;
+      if (!isTransientStatus(resp.status)) break;
     } catch (error) {
       lastError = error;
     }
@@ -160,7 +175,7 @@ export async function downloadLargeAttachment(
   const total = streamCiphertextBytes(size, chunkSize);
   const { url } = await http.get<{ url: string }>(`/blobs/${encodeURIComponent(meta.blob_id)}/url`);
   const resp = await fetch(absolute(http, url));
-  if (!resp.ok || !resp.body) throw new Error(`attachment ${meta.blob_id} download failed: ${resp.status}`);
+  if (!resp.ok || !resp.body) throw new BlobDownloadError(`attachment ${meta.blob_id} download failed: ${resp.status}`, resp.status);
   const reader = resp.body.getReader();
   let pending: Uint8Array = new Uint8Array(0);
   let index = 0;
@@ -174,7 +189,7 @@ export async function downloadLargeAttachment(
     const { done, value } = await reader.read();
     if (done) break;
     received += value.length;
-    if (received > total) throw new Error(`attachment ${meta.blob_id} is longer than expected`);
+    if (received > total) throw new BlobDownloadError(`attachment ${meta.blob_id} is longer than expected`);
     pending = pending.length ? concat([pending, value]) : value;
     let offset = 0;
     while (pending.length - offset >= sealedChunk && index < chunks - 1) {
@@ -183,6 +198,6 @@ export async function downloadLargeAttachment(
     }
     if (offset) pending = pending.slice(offset);
   }
-  if (received !== total || index !== chunks - 1) throw new Error(`attachment ${meta.blob_id} is incomplete`);
+  if (received !== total || index !== chunks - 1) throw new BlobDownloadError(`attachment ${meta.blob_id} is incomplete`);
   await openNext(pending);
 }

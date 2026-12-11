@@ -1,4 +1,5 @@
 import type { StoredMessage } from "../message/store/types";
+import { keyLinesOf, topicOf, type MessageMarks } from "./key-lines";
 import { WHISPER_CONTENT_TYPE, isWhisperContent, type WhisperContent } from "./whisper";
 
 export const EDIT_CONTENT_TYPE = "huddo/edit/v1";
@@ -11,7 +12,8 @@ export const EDIT_WINDOW_MS = 15 * 60_000;
  */
 export const SENT_AT_SKEW_MS = 60 * 60_000;
 
-export interface EditContent {
+/** `key_lines` and `topic` sit next to `text`, as on a send. An edit with `key_lines`, even empty, sets both marks. */
+export interface EditContent extends Partial<MessageMarks> {
   type: "edit";
   target: string;
   text: string;
@@ -25,12 +27,12 @@ export interface UnsendContent {
 export type WhisperEditContent = WhisperContent & { edits: string };
 
 export type ParsedRevision =
-  | { kind: "edit"; target: string; text: string }
+  | { kind: "edit"; target: string; text: string; marks?: MessageMarks }
   | { kind: "unsend"; target: string }
   | { kind: "whisper-edit"; target: string; sealed: WhisperEditContent };
 
 export type RevisionEvent = (
-  | { kind: "edit"; target: string; text: string }
+  | { kind: "edit"; target: string; text: string; marks?: MessageMarks }
   | { kind: "unsend"; target: string }
   | { kind: "whisper-edit"; target: string; envelopeId: string; sealed: WhisperEditContent }
 ) & { sender: string; seq: number; sentAt: number };
@@ -38,13 +40,15 @@ export type RevisionEvent = (
 export interface Revision {
   sender: string;
   text?: string;
+  /** The marks the latest edit set, unchecked; none from an edit without `key_lines`, such as one from an older client. */
+  marks?: MessageMarks;
   whisperEdit?: { id: string; sealed: WhisperEditContent };
   edited: boolean;
   unsent: boolean;
 }
 
-export function editContent(target: string, text: string): EditContent {
-  return { type: "edit", target, text };
+export function editContent(target: string, text: string, marks?: MessageMarks): EditContent {
+  return { type: "edit", target, text, ...marks };
 }
 
 export function unsendContent(target: string): UnsendContent {
@@ -71,7 +75,10 @@ export function parseRevision(contentType: unknown, content: unknown): ParsedRev
   if (!c) return null;
   if (contentType === EDIT_CONTENT_TYPE) {
     if (c.type !== "edit" || typeof c.target !== "string" || typeof c.text !== "string" || !c.text.trim()) return null;
-    return { kind: "edit", target: c.target, text: c.text };
+    // @story-line web.chat.edit-marks-read
+    const topic = topicOf(c);
+    const marks = Array.isArray(c.key_lines) ? { marks: { key_lines: keyLinesOf(c), ...(topic !== undefined ? { topic } : {}) } } : {};
+    return { kind: "edit", target: c.target, text: c.text, ...marks };
   }
   if (contentType === UNSEND_CONTENT_TYPE) {
     if (c.type !== "unsend" || typeof c.target !== "string") return null;
@@ -107,7 +114,7 @@ export function foldRevisions(
     const next: Revision = cur ?? { sender: e.sender, edited: false, unsent: false };
     if (next.unsent) continue;
     if (e.kind === "unsend") out.set(e.target, { sender: e.sender, edited: next.edited, unsent: true });
-    else if (e.kind === "edit") out.set(e.target, { sender: e.sender, text: e.text, edited: true, unsent: false });
+    else if (e.kind === "edit") out.set(e.target, { sender: e.sender, text: e.text, ...(e.marks ? { marks: e.marks } : {}), edited: true, unsent: false });
     else out.set(e.target, { sender: e.sender, whisperEdit: { id: e.envelopeId, sealed: e.sealed }, edited: true, unsent: false });
   }
   return out;

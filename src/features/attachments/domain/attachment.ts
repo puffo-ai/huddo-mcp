@@ -130,6 +130,12 @@ export type DocumentKind = "markdown" | "text" | "html" | "pdf" | "docx";
 export function attachmentFailureKey(namespace: string, blobId: string): string {
   return namespace ? `${namespace}|${blobId}` : blobId;
 }
+/**
+ * Which limits a shared URL counts against: a full picture or video ("original"), or a small picture made for showing
+ * small, such as a thumbnail or a drawn video frame ("small").
+ */
+export type BlobUrlPool = "original" | "small";
+
 export interface AttachmentBlobScope {
   serverUrl: string;
   slug: string;

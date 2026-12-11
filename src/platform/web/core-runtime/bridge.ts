@@ -8,7 +8,7 @@ import type { CoreWhisperKeys } from "../../../application/runtime/core-whisper-
 import type { CoreHttpTransport } from "../../../http/core-transport-port";
 import { CoreRequestError } from "../../../http/types";
 import { fetchSenderEventChain } from "../../../message/recipients";
-import { clearBrowserFailure, reportBrowserFailure, storageLocked } from "./browser-support";
+import { clearBrowserFailure, reportBrowserFailure, storageLockReason } from "./browser-support";
 import { startCoreClient, type CoreClient } from "./client";
 import { CORE_START_MS, startLimit, startWarm, type ClientHandlers, type Warm } from "./warm-client";
 import { createCoreHttpTransport } from "./core-http";
@@ -23,6 +23,7 @@ import type { LegacyCerts } from "./legacy-identity";
 import {
   backfillLegacyChannels,
   ensureSession,
+  heldByCore,
   importHistory,
   importIdentity,
   rowsMissingFromCore,
@@ -32,10 +33,13 @@ import {
 } from "./migrate";
 import { clearPendingCoreRemoval, pendingCoreRemovals } from "./pending-removals";
 import { lostToLeaderChange, unknownOutcome, UnknownOutcomeError, type CoreEvent } from "./protocol";
+import { failure, NoLiveSessionError, startUpReason } from "./start-failure";
+import type { BootFailureReason } from "../../../shared/boot-failure-reasons";
 
 export type BridgeEvent =
   | Readonly<{ type: "migrated"; report: MigrationReport }>
-  | Readonly<{ type: "failed"; error: string }>
+  /** `reason`: the failure type of a failed start-up, which the start count sends (#1494). */
+  | Readonly<{ type: "failed"; error: string; reason?: BootFailureReason }>
   /** Start-up finished after the tab had already reported that the runtime could not start. */
   | Readonly<{ type: "recovered" }>
   /** A tab that runs the runtime answered this one. */
@@ -281,14 +285,6 @@ export async function revokeCoreDevice(slug: string, timeoutMs: number): Promise
 }
 
 /** The device and subkey core already holds for the account; null while only the TypeScript key store has it. */
-async function heldByCore(client: Pick<CoreClient, "call">, slug: string): Promise<{ device_id: string; subkey_id: string } | null> {
-  const outcome = await client.call("query", JSON.stringify({ type: "list_identities" }));
-  if (outcome.status !== "done") return null;
-  const items = (JSON.parse(outcome.envelope) as { ok?: { items?: Array<{ slug: string; local_device_id: string; active_subkey_id: string }> } }).ok?.items;
-  const held = items?.find((item) => item.slug === slug);
-  return held ? { device_id: held.local_device_id, subkey_id: held.active_subkey_id } : null;
-}
-
 async function lastSyncDone(client: Pick<CoreClient, "call">): Promise<boolean> {
   const outcome = await client.call("query", JSON.stringify({ type: "runtime_status" }));
   if (outcome.status !== "done") return false;
@@ -306,11 +302,6 @@ function watchFullSync(): Readonly<{ next(): Promise<void>; stop(): void }> {
   });
   return { next: () => (seen ? Promise.resolve() : new Promise<void>((resolve) => (wake = resolve))), stop };
 }
-
-const failure = (error: unknown): BridgeEvent => ({
-  type: "failed",
-  error: error instanceof Error ? error.message : String(error),
-});
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -341,6 +332,8 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
   let abandoned = false;
   // Start-up timed out before any tab answered: a leader that was frozen, or that opens later, runs it again.
   let stalled = false;
+  // Start-up failed another way, for example offline while lost keys are imported again: the next wake runs it again.
+  let failedStart = false;
   let synced!: () => void;
   const firstSync = new Promise<void>((resolve) => (synced = resolve));
   const handlers: ClientHandlers = {
@@ -354,8 +347,9 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
       hostTimer = setTimeout(() => {
         // @story-line web.core.start-failed
         abandoned = true;
-        if (!storageLocked(status.error)) reportBrowserFailure(status.error);
-        deps.report(failure(`the runtime could not start: ${status.error}`));
+        const locked = storageLockReason(status.error);
+        if (!locked) reportBrowserFailure(status.error);
+        deps.report(failure(`the runtime could not start: ${status.error}`, locked ?? status.reason ?? "core_start"));
       }, deps.hostFailureGraceMs ?? HOST_FAILURE_GRACE_MS);
     },
     onLeader() {
@@ -371,7 +365,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
       }
       if (!owned) return;
       void retryOnLeaderChange(() => ensureSession(client, slug)).catch((error: unknown) => {
-        if (!stopped) deps.report(failure(error));
+        if (!stopped) deps.report(failure(error, "session_start"));
       });
     },
     onEvents(_epoch, events, truncated) {
@@ -389,7 +383,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
     if (leaderSeen || abandoned) return;
     // @story-line web.core.start-timeout
     abandoned = true;
-    deps.report(failure(`no runtime answered within ${CORE_START_MS / 1000} s`));
+    deps.report(failure(`no runtime answered within ${CORE_START_MS / 1000} s`, "core_timeout"));
   });
   const client = adoptWarmClient(apiUrl, handlers) ?? deps.startClient({ apiUrl, namespace: "huddo" }, handlers);
   registerRealtimeStateQuery(async () => {
@@ -400,6 +394,8 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
   });
   const session: CoreSession = { slug, client };
   const stopWake = (deps.watchWake ?? watchWake)(() => {
+    // @story-line web.core.start-again
+    if (failedStart) return startUp();
     void client.call("execute", JSON.stringify({ type: "realtime_reconnect" })).catch(() => undefined);
   });
   startUp();
@@ -418,16 +414,18 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
   };
 
   function startUp(): void {
+    const retry = failedStart;
+    failedStart = false;
     void (async () => {
       const keys =
         (await deps.loadSession(slug)) ??
         (await heldByCore(client, slug)) ??
         (await deps.refreshSession?.(slug).catch(() => null)) ??
         (await waitForKeys());
-      if (!keys) throw new Error(`no live session for ${slug}`);
+      if (!keys) throw new NoLiveSessionError(`no live session for ${slug}`);
       await retryOnLeaderChange(() =>
         importIdentity(client, account(keys), deps.fetchCerts, async () => {
-          const fresh = await deps.loadSession(slug);
+          const fresh = (await deps.loadSession(slug)) ?? (await deps.refreshSession?.(slug).catch(() => null));
           return fresh ? account(fresh) : null;
         }),
       );
@@ -447,15 +445,16 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
         deps.installWhisperKeys(createCoreWhisperKeys(client, slug));
         deps.installReadState(createCoreReadState(client));
         // Giving up keeps start-up running, so a tab that opens later and leads can still rescue this one.
-        if (abandoned) deps.report({ type: "recovered" });
+        if (abandoned || retry) deps.report({ type: "recovered" });
       },
       (error: unknown) => {
         if (stopped || abandoned) return;
+        const reason = startUpReason(error, !leaderSeen && timedOut(error));
         if (!leaderSeen && timedOut(error)) {
           stalled = true;
           abandoned = true;
-        }
-        deps.report(failure(withCause(error)));
+        } else failedStart = true;
+        deps.report(failure(withCause(error), reason));
       },
     );
   }

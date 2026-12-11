@@ -39,6 +39,29 @@ function roomFailure(e: unknown, what: string, room?: { name: string; gone: stri
   return said ? new UserError(`could not ${what}: ${roomTerms(said)}`) : e;
 }
 
+/** An archived room refuses every change with SPACE_ARCHIVED, as a 403 or a 400. `change` says what can't happen. */
+export function archivedRoom(e: unknown, room: { name: string }, change: string): UserError | null {
+  return textOf(e).includes("SPACE_ARCHIVED") ? new UserError(`"${room.name}" is archived, so ${change}: unarchive it first`) : null;
+}
+
+/** A `.catch` that turns SPACE_ARCHIVED into `archivedRoom` and passes every other failure on. */
+export const unlessArchived = (room: { name: string }, change: string) => (e: unknown): never => {
+  throw archivedRoom(e, room, change) ?? e;
+};
+
+/** For `delete`: one sentence for each refusal of the server; anything else stays as it is. */
+// @story cli.delete.refused
+export const deleteFailed = (room: { name: string }) => (e: unknown): never => {
+  if (e instanceof UserError || e instanceof NetworkError) throw e;
+  if (unreachable(e)) throw new NetworkError(OFFLINE);
+  const status = statusOf(e);
+  const text = textOf(e);
+  if (status === 404) throw new UserError(`"${room.name}" is already deleted`);
+  if (status === 403 && text.includes("is not a member of")) throw new UserError(`you are not in "${room.name}" now, so you can't delete it`);
+  if (status === 403) throw new UserError(`only the owner of "${room.name}" can delete it`);
+  throw e;
+};
+
 /** For the steps of `join` after the link lookup. `code` is the invite code, for a link that stopped working. */
 export const joinFailed = (code: string, name: string) => (e: unknown): never => {
   throw roomFailure(e, "join the room", { name, gone: `invite ${code} not found or expired` });
@@ -56,9 +79,6 @@ export const createFailed = (e: unknown): unknown => roomFailure(e, "create the 
 
 /** For `invite`: the server's reason in room words, not the raw response. */
 export const inviteFailed = (e: unknown): unknown => roomFailure(e, "make an invite link");
-export const rethrowInviteFailed = (e: unknown): never => {
-  throw inviteFailed(e);
-};
 
 /** `read` in a room that no longer lists the Agent as a member. */
 // @story cli.read.not-member

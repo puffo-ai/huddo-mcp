@@ -1,5 +1,6 @@
 import { CoreLeader, type RuntimeHandle, type SignedSend, type SocketLike } from "./leader";
 import { CORE_LOCK, type Build, type Channel } from "./protocol";
+import type { BootFailureReason } from "../../../shared/boot-failure-reasons";
 
 export type HostConfig = Readonly<{
   apiUrl: string;
@@ -11,9 +12,13 @@ export type HostConfig = Readonly<{
 
 export type HostStatus =
   | Readonly<{ type: "leading"; epoch: string }>
-  | Readonly<{ type: "failed"; error: string }>
+  | Readonly<{ type: "failed"; error: string; reason?: BootFailureReason }>
   | Readonly<{ type: "outdated" }>
-  | Readonly<{ type: "stepped_down" }>;
+  | Readonly<{ type: "stepped_down" }>
+  | Readonly<{ type: "stopped" }>;
+
+/** How long a stop for a reload waits for the calls already taken before it stops the runtime anyway. */
+export const STOP_SETTLE_MS = 1_000;
 
 /** How a Worker hands the runtime to a newer build (formal/app/BuildHandover.tla). */
 export type HostHandover = Readonly<{
@@ -37,6 +42,8 @@ export type HostDeps = Readonly<{
   every(ms: number, run: () => void): void;
   report(status: HostStatus): void;
   handover?: HostHandover;
+  /** Gets the stop that a reload asks for: the runtime stops cleanly and frees the lock (see `stopForReload`). */
+  onStop?(stop: () => Promise<void>): void;
 }>;
 
 export const HUDDO_SIGNS_EVERY_MESSAGE_WITHOUT_SEALING = true;
@@ -58,10 +65,11 @@ export function webProfile(config: HostConfig): string {
  */
 export function runCoreHost(config: HostConfig, deps: HostDeps): Promise<void> {
   const handover = deps.handover;
-  const fail = (error: unknown) => deps.report({ type: "failed", error: error instanceof Error ? error.message : String(error) });
+  const fail = (error: unknown, reason: BootFailureReason = "core_start") =>
+    deps.report({ type: "failed", error: error instanceof Error ? error.message : String(error), reason });
   // Some in-app browsers have no Web Locks: without the lock no tab can lead, so say so instead of throwing.
   if (typeof deps.locks?.request !== "function") {
-    fail("Web Locks are not available");
+    fail("Web Locks are not available", "no_web_locks");
     return Promise.resolve();
   }
   return deps.locks.request(CORE_LOCK, async () => {
@@ -109,6 +117,14 @@ export function runCoreHost(config: HostConfig, deps: HostDeps): Promise<void> {
       signup: deps.signup,
     });
     leader.start();
+    deps.onStop?.(async () => {
+      if (stopped) return;
+      stopped = true;
+      leader.closeToCalls();
+      await Promise.race([leader.settled(), new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS))]);
+      leader.stop();
+      release();
+    });
     deps.report({ type: "leading", epoch });
     deps.every(config.pollMs ?? 250, () => {
       if (!stopped) leader.tick();

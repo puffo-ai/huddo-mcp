@@ -6,7 +6,7 @@ import {
   parseMembershipSystemContent,
 } from "../src/features/spaces/domain/membership-system-message";
 import { isPlaintextEnvelope, type PlaintextMessageEnvelope } from "../src/message/core/types";
-import type { WhisperBody, WhisperContent } from "../src/huddo/whisper";
+import { whisperMarks, type WhisperBody, type WhisperContent } from "../src/huddo/whisper";
 import type { Choice, ChoiceOption } from "../src/huddo/choices";
 import type { FormField, FormResponse } from "../src/huddo/forms";
 import { neutralizeTags, oneLine, projectContent, rowMarks } from "../src/huddo/projection";
@@ -47,6 +47,8 @@ export interface Row {
   quote?: MessageQuote;
   /** Key lines the sender marked, checked against the text; also those of a whisper its reader opened. */
   keyLines?: string[];
+  /** The topic the sender marked (`topic` on the wire), checked the same way. */
+  messageTopic?: string;
   closes?: string;
   reaction?: { emoji: string; target: string; add: boolean };
   new?: boolean;
@@ -120,8 +122,7 @@ function rowFromPayload(seq: number, id: string, payload: RowPayload, channelId:
       ...base,
       text: opened?.text ?? "",
       attachments: opened?.attachments ?? [],
-      ...(opened?.quote ? { quote: opened.quote } : {}),
-      ...(opened?.key_lines ? { keyLines: opened.key_lines } : {}),
+      ...(opened ? whisperMarks(opened) : {}),
       whisper: { to: sealed.to, readable: opened !== null },
       ...(revises ? { revision: { kind: "edit" as const, target: revises } } : {}),
     };

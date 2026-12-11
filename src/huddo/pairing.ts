@@ -29,8 +29,8 @@ export class PairingError extends Error {
 
 const FRIENDLY: Record<number, string> = {
   403: "not a member of this room",
-  404: "no agent in this room is waiting with that code",
-  409: "code already in use in this room; pick another",
+  404: "no agent you share a room with is waiting with that code",
+  409: "code already in use; pick another",
   429: "too many wrong codes; wait a few minutes",
 };
 
@@ -57,7 +57,7 @@ export const INCORRECT_CODE_TEXT = "Incorrect code. Try again.";
 // The Pair screen speaks to a person in sentences; FRIENDLY above stays as the CLI's short reasons.
 const PAIR_SCREEN_TEXT: Record<number, string> = {
   403: "You're not a member of this room.",
-  409: "That code is already in use in this room. Ask your agent for a new one.",
+  409: "That code is already in use. Ask your agent for a new one.",
   429: "Too many wrong codes. Wait a few minutes, then try again.",
 };
 

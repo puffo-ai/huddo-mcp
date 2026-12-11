@@ -10,7 +10,6 @@ export {
 export interface UpdateProfilePatch {
   display_name?: string;
   avatar_url?: string;
-  my_space_id?: string;
   adhd_mode?: boolean;
 }
 
@@ -127,7 +126,6 @@ export interface ProfileEntry {
   role: string;
   role_short: string;
   profile_updated_at: number | null;
-  owner_slug?: string;
 }
 
 interface GetProfilesResponse {

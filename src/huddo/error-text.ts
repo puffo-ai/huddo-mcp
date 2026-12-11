@@ -48,11 +48,8 @@ const busy: Lines = (err) => {
   return status >= 500 ? BUSY_TEXT : null;
 };
 
-/** A room that is archived refuses every change to it with a 403 and this code. */
-const archived: Lines = (err) => {
-  const http = httpError(err);
-  return http?.status === 403 && http.body.includes("SPACE_ARCHIVED") ? ARCHIVED_TEXT : null;
-};
+/** A room that is archived refuses every change to it with this code, whatever the HTTP status. */
+const archived: Lines = (err) => (httpError(err)?.body.includes("SPACE_ARCHIVED") ? ARCHIVED_TEXT : null);
 
 /** The server's sentence for a sender who isn't in the channel (a person, or an Agent no longer active in it). */
 const MEMBERSHIP_REFUSAL = /\bis not (?:a|an active Agent) member of channel\b/;
@@ -89,19 +86,22 @@ const proxyRefusal = (err: unknown) => {
 const withBusy = (lines: Lines): Lines => (err) => busy(err) ?? lines(err);
 
 const OPERATIONS: Record<ErrorOperation, Lines> = {
-  // Asking for a sign-in code is the one call whose rate limit is about codes.
-  "send-code": (err) => (httpError(err)?.status === 429 ? "Please wait a minute before asking for another code." : null),
+  // Asking for a sign-in code is the one call whose rate limit is about codes. The server limits each number and each
+  // network, for a minute up to a day, and doesn't say which limit it hit or for how long.
+  "send-code": (err) => (httpError(err)?.status === 429 ? "Too many codes were sent. Try again later." : null),
   // The profile, pairing, a code check and claiming a phone: the shared lines.
   account: () => null,
   join: withBusy((err) => {
     const status = httpError(err)?.status;
     // Only the redeem call (an HttpError) answers about the link and the room. Sign-up (a CoreRequestError) has its
     // own 404/410 for an expired sign-up, which says nothing about the link.
-    if (status === 403) return archived(err) ?? "You can't join this room.";
+    const room = archived(err);
+    if (room) return room;
+    if (status === 403) return "You can't join this room.";
     if (status === 404 || status === 410) return LINK_GONE_TEXT;
     return null;
   }),
-  "invite-link": withBusy((err) => (httpError(err)?.status === 403 ? (archived(err) ?? "You can't invite people to this room.") : null)),
+  "invite-link": withBusy((err) => archived(err) ?? (httpError(err)?.status === 403 ? "You can't invite people to this room." : null)),
   // A message, reaction, answer or app note. A slow-mode 429 says how long to wait, so it comes before "busy".
   send: (err) => sendLimit(err) ?? archived(err) ?? busy(err),
   // A message the send adapter couldn't deliver. Core reports the server's refusal as its request line, read through

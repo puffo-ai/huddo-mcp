@@ -98,6 +98,7 @@ export function useChannelSendController({ spaceId, channelId, identity, http, r
       },
       uploadAttachment: adapter.uploadAttachment,
       resend: adapter.resend,
+      retryStored: adapter.retryStored,
       dispose: () => adapter.dispose?.(),
     }), [adapter, channelId, failed, spaceId]);
 }

@@ -43,6 +43,12 @@ export type LeaderOptions = Readonly<{
 type EventsEnvelope = { ok?: { events: CoreEvent[]; truncated: boolean; latest_seq: number } };
 
 const REMEMBERED_CALLS = 512;
+/**
+ * A reply this long to a call that only reads (a picture's GET comes back as base64: about 5.4 MB for a 4 MB photo) is
+ * not kept for a repeat: kept, 512 of them held gigabytes in the Worker's heap. Running a read again is harmless, and a
+ * repeat mostly reaches a new leader, whose memory is empty anyway. A call that changes something keeps its reply.
+ */
+export const KEPT_READ_REPLY_MAX = 64 * 1024;
 export const MAX_IN_FLIGHT = 16;
 /** Ticks background sync may yield in a row to waiting calls before it runs anyway. */
 export const MAX_YIELDED_TICKS = 8;
@@ -50,6 +56,10 @@ export const MAX_YIELDED_TICKS = 8;
 export const SOCKET_SILENCE_MS = 75_000;
 
 type QueuedCall = { id: string; kind: CallKind; payload: string; network: NetworkCall | null };
+
+/** A query only reads core's store; a passthrough GET or HEAD only reads the server. */
+const readsOnly = ({ kind, network }: QueuedCall) =>
+  kind === "query" || (network?.name === "signed_request" && ["GET", "HEAD"].includes(String(network.payload.method ?? "GET").toUpperCase()));
 
 function nextTask(run: () => void): void {
   const { port1, port2 } = new MessageChannel();
@@ -147,6 +157,17 @@ export class CoreLeader {
     return (this.options.now ?? Date.now)();
   }
 
+  /** Stops taking calls from the tabs; calls already taken still run. */
+  closeToCalls(): void {
+    this.stopListening?.();
+    this.stopListening = null;
+  }
+
+  /** Resolves once nothing is queued and no network call is out, so every call taken has posted its reply. */
+  async settled(pollMs = 20): Promise<void> {
+    while (this.queued.length || this.inFlight || this.holdingSync) await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+
   stop(): void {
     this.stopListening?.();
     this.stopListening = null;
@@ -196,17 +217,19 @@ export class CoreLeader {
     if (this.queued.length) this.schedule();
   }
 
-  private dispatch({ id, kind, payload, network }: QueuedCall): void {
+  private dispatch(call: QueuedCall): void {
+    const { id, kind, payload, network } = call;
+    const answer = (envelope: string) => this.answer(id, envelope, readsOnly(call));
     if (kind === "migrate" || kind === "signup") {
       this.holdingSync += 1;
       void (kind === "migrate" ? this.migrate(payload) : this.signup(payload)).then((envelope) => {
         this.holdingSync -= 1;
-        this.answer(id, envelope);
+        answer(envelope);
       });
-    } else if (network?.name === "signed_request") void this.signedRequest(network).then((envelope) => this.answer(id, envelope));
-    else if (network && FETCHES[network.name]) void this.fetchOne(network, FETCHES[network.name]!).then((envelope) => this.answer(id, envelope));
-    else if (network) void this.backfill(network).then((envelope) => this.answer(id, envelope));
-    else this.answer(id, this.run(kind, payload));
+    } else if (network?.name === "signed_request") void this.signedRequest(network).then(answer);
+    else if (network && FETCHES[network.name]) void this.fetchOne(network, FETCHES[network.name]!).then(answer);
+    else if (network) void this.backfill(network).then(answer);
+    else answer(this.run(kind, payload));
   }
 
   private core<T>(v: number, name: string, payload: Record<string, unknown>): Reply<T> {
@@ -311,8 +334,10 @@ export class CoreLeader {
     if (this.calls.size > REMEMBERED_CALLS) this.calls.delete(this.calls.keys().next().value as string);
   }
 
-  private answer(id: string, envelope: string): void {
-    this.remember(id, envelope);
+  /** Until here a repeat of the call finds it running (`null`) and waits; a long read's reply is then let go. */
+  private answer(id: string, envelope: string, read: boolean): void {
+    if (read && envelope.length > KEPT_READ_REPLY_MAX) this.calls.delete(id);
+    else this.remember(id, envelope);
     this.channel.post({ type: "result", id, epoch: this.options.epoch, envelope });
     this.drain();
   }

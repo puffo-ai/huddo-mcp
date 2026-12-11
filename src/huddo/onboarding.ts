@@ -87,6 +87,7 @@ export function homeTask(host: string): string {
 }
 
 /** The home page line, as Copy puts it on the clipboard. `build` is the build of the page (agentLine). */
+// @story web.home.agent-line
 export function homePrompt(site: string, build?: string): string {
   return agentLine(readGuideTask(site, "create a room to share our discussion"), build);
 }

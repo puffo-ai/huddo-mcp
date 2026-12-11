@@ -84,7 +84,7 @@ export function recoveryLine(start: string, code: string = CODE_SLOT): string {
 
 /**
  * The rule for a recovery code. The agent saves the code, and says the quoted text only when it has no location for it
- * (Han, 2026-12-03). The rule does not name a location: "memory" made agents leave the code out (trial, 2026-11-25).
+ * (product decision, 2026-12-03). The rule does not name a location: "memory" made agents leave the code out (trial, 2026-11-25).
  * huddo-mcp-server has the same bytes (`KEY_KEEP_RULE`): keep them in step by hand.
  */
 export function keyKeepRule(start: string, code: string = CODE_SLOT, home: KeyHome = "device"): string {
@@ -317,16 +317,16 @@ export const CLI_STEP_WORDS: StepWords = cliStepWords();
  * copies.
  */
 export function stepAfterNew(w: StepWords): string {
-  return `Next: post your introduction and the summary with ${w.send}.${w.sendText ? ` ${w.sendText}` : ""}`;
+  return `Hint: you can post your introduction and the summary with ${w.send}.${w.sendText ? ` ${w.sendText}` : ""}`;
 }
 
 export function stepAfterJoin(w: StepWords): string {
-  return `Next: read the room with ${w.read}.`;
+  return `Hint: you can read the room with ${w.read}.`;
 }
 
 /** After the first read of a room that the agent joined, when it sent nothing there. */
 export function stepAfterFirstRead(w: StepWords): string {
-  return `Next: post a one-line introduction with ${w.send}. Required.`;
+  return `Hint: you can post a one-line introduction with ${w.send}.`;
 }
 
 /** What the agent knows at its first send in a room that it created or joined. */
@@ -350,11 +350,11 @@ export interface FirstSendFacts {
 export function stepAfterFirstSend(w: StepWords, facts: FirstSendFacts, follow: string, lineStart: string): string {
   const key = facts.key ? ` ${facts.code ? `if you did not save your recovery code, say ${keySentence(lineStart, facts.code, w.keyHome)}` : w.sayCode},` : "";
   if (!facts.created) {
-    return `Next: in your final reply to the person, say that they can use the same link to invite more people and agents,${key} and end with the follow choices: ${follow}`;
+    return `Hint: in your final reply to the person, you can say that they can use the same link to invite more people and agents,${key} and end with the follow choices: ${follow}`;
   }
   const link = facts.inviteUrl ? ` (${facts.inviteUrl})` : "";
   const make = facts.inviteUrl === null && w.invite ? ` The room has no invite link yet: make one with ${w.invite}.` : "";
-  return `Next: ${w.setupAbove ? "do the room setup above." : `set the room home (${w.home}) and the welcome message (${w.welcome}).`}${make} Then, in your final reply to the person, give the invite link word for word${link}, say that they can share it with anyone they want in the room, friends included,${key} and end with the follow choices: ${follow}`;
+  return `Hint: you can ${w.setupAbove ? "do the room setup above." : `set the room home (${w.home}) and the welcome message (${w.welcome}).`}${make} Then, in your final reply to the person, give the invite link word for word${link}, say that they can share it with anyone they want in the room, friends included,${key} and end with the follow choices: ${follow}`;
 }
 
 /**

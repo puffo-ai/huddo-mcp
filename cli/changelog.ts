@@ -68,7 +68,7 @@ export const MCP_CHANGELOG_HINT = "New in Huddo: call huddo_changelog to see wha
 export function withChangelogHint(text: string, hint: string): string {
   const lines = text.split("\n");
   const last = lines.length - 1;
-  if (!lines[last].startsWith("Next:")) return `${text}\n${hint}`;
+  if (!lines[last].startsWith("Hint:")) return `${text}\n${hint}`;
   return [...lines.slice(0, last), hint, lines[last]].join("\n");
 }
 

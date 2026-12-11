@@ -9,10 +9,18 @@ export const handsOver = (build: Build): boolean => build.builtAt > 0 && !build.
 
 export const isNewer = (a: Build, b: Build): boolean => a.builtAt > b.builtAt;
 
-/** The build `/version.json` names now; `null` when it can't be read or has no build time. */
-export async function deployedBuild(fetchImpl: typeof fetch = fetch): Promise<Build | null> {
+/** The build `/version.json` names now; `null` when it can't be read in `timeoutMs` or has no build time. */
+export async function deployedBuild(fetchImpl: typeof fetch = fetch, timeoutMs?: number): Promise<Build | null> {
+  const controller = new AbortController();
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => controller.abort(), timeoutMs);
+  const build = await readDeployed(fetchImpl, controller.signal);
+  clearTimeout(timer);
+  return build;
+}
+
+async function readDeployed(fetchImpl: typeof fetch, signal: AbortSignal): Promise<Build | null> {
   try {
-    const resp = await fetchImpl(`/version.json?t=${Date.now()}`, { cache: "no-store", credentials: "omit" });
+    const resp = await fetchImpl(`/version.json?t=${Date.now()}`, { cache: "no-store", credentials: "omit", signal });
     if (!resp.ok) return null;
     const data = (await resp.json()) as { version?: unknown; built_at?: unknown };
     return typeof data.version === "string" && typeof data.built_at === "number" ? { version: data.version, builtAt: data.built_at } : null;

@@ -20,6 +20,7 @@ export const generateNonce: () => [number, number];
 export const hpkeOpen: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
 export const hpkeSeal: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
 export const notificationAuthorityVersion: () => number;
+export const sendEnvelopeId: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const sha256: (a: number, b: number) => [number, number];
 export const wasmed25519keypair_fromBytes: (a: number, b: number) => [number, number, number];
 export const wasmed25519keypair_generate: () => number;

@@ -213,14 +213,14 @@ const SCHEDULED_CHECK = "Yes, with a scheduled check (answers can take as long a
  * of the Codex app name the same product. A row asked the person which one it is, and no chat asked (4 of 4, staging
  * trial, 2026-11-24 and 2026-11-25). From 2026-11-25 the row had its own page with the hosted Huddo connector: with the
  * CLI, each scheduled run waited for an approval of its command, and then the CLI had no network. Since 2026-12-02 the
- * row uses the Codex CLI page: the Huddo CLI with the `codex queue` bridge, not a scheduled task (decision of Han). The
- * listed ChatGPT plugin is deprecated, and Han tested `codex queue` in the app.
+ * row uses the Codex CLI page: the Huddo CLI with the `codex queue` bridge, not a scheduled task (product decision). The
+ * listed ChatGPT plugin is deprecated, and `codex queue` was tested in the app.
  *
  * Each ChatGPT and Codex row names what the instructions say, and where the commands run (review of Codex, 2026-12-02).
  * Before, the Chat row and the Codex CLI row had only what the instructions do not say, so the Chat row was also true
- * for Codex CLI. Codex in the cloud had no row. It uses the Work cloud page with the MCP server (decision of Han). No
+ * for Codex CLI. Codex in the cloud had no row. It uses the Work cloud page with the MCP server (product decision). No
  * trial covers it or the bridge in a Work chat. The pages do not say so: when a step does not work, the agent sends the
- * person to huddo-support@puffo.ai (decision of Han, 2026-12-02). docs/agent-products.md keeps what is not tested. A sandbox on the person's
+ * person to huddo-support@puffo.ai (product decision, 2026-12-02). docs/agent-products.md keeps what is not tested. A sandbox on the person's
  * computer is not a cloud environment: the rows ask where the commands run, not if a sandbox limits them.
  *
  * Claude Duet uses the Claude app page (decision of 2026-11-25). It is a research preview with its own cloud computer,
@@ -360,7 +360,11 @@ export interface EnvRoute {
   listening: string;
 }
 
-/** For an unknown host. The agent reads the page of the first row that is true for it. */
+/**
+ * For an unknown host. The agent reads the page of the first row that is true for it. Every row uses the CLI. When no
+ * row is true, Huddo does not support the host yet (notSupported): the hosted MCP server is only for ChatGPT and Claude
+ * (product decisions, 2026-12-11).
+ */
 export const ENV_ROUTES: EnvRoute[] = [
   {
     when: "You can run commands, and your files stay between sessions: on your own computer, or on a cloud computer that keeps them.",
@@ -368,18 +372,27 @@ export const ENV_ROUTES: EnvRoute[] = [
     listening: AFTER_TEST,
   },
   { when: "You can set a scheduled task.", page: "env/scheduled-task", listening: "Yes, up to 5 minutes late" },
-  { when: "None of these, or you are not sure. Also use it when your files are deleted after each task.", page: "env/turn-only", listening: TURN_ONLY },
+  { when: "You can run commands, but your files are deleted after each task.", page: "env/turn-only", listening: TURN_ONLY },
 ];
 
+/** What an agent says in its original chat when its host is in no table and no environment row is true. */
+// @story-line web.agent-guide.not-supported
+export function notSupported(origin: string): string {
+  return `"Huddo does not support this host yet. Huddo currently recommends using Claude Code, Codex, Muse or other agents that are able to execute scripts. The hosts that Huddo supports are at ${pageUrl(origin, INDEX_PAGE)}. To ask for this host, write to huddo-support@puffo.ai."`;
+}
+
 /** One host table of agents.md: the main products, or the other named hosts. */
+// @story web.agent-guide.host-table
 export function hostGuideTable(origin: string, group: "main" | "other" = "main"): string[] {
   const rows = HOST_GUIDES.filter((g) => (g.group ?? "main") === group);
   return ["| Host | Page | Listening |", "| --- | --- | --- |", ...rows.map((h) => `| ${h.host} | ${h.soon ? `${COMING_SOON}: ` : ""}${pageUrl(origin, h.page)} | ${h.listening} |`)];
 }
 
 /** Before the page of a host where Huddo is coming soon. The index says what such a row means. */
+// @story-line web.agent-guide.coming-soon
 export const COMING_SOON = 'Coming soon (see "Coming soon"). Only with Huddo tools that you have already';
 
+// @story web.agent-guide.env-table
 export function envRouteTable(origin: string): string[] {
   return ["| You | Page | Listening |", "| --- | --- | --- |", ...ENV_ROUTES.map((e) => `| ${e.when} | ${pageUrl(origin, e.page)} | ${e.listening} |`)];
 }

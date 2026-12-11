@@ -52,10 +52,22 @@ export async function ensureSession(client: MigrationDeps["client"], slug: strin
 
 export const STALE_IMPORT_RETRY_DELAYS_MS = [250, 750, 1500, 3000] as const;
 
-const isStaleImport = (error: unknown) => error instanceof Error && error.message.startsWith(`${STALE_LEGACY_KEYS}:`);
+const failedWith = (error: unknown, code: string) => error instanceof Error && error.message.startsWith(`${code}:`);
+const isStaleImport = (error: unknown) => failedWith(error, STALE_LEGACY_KEYS);
+const isLocalKeyMissing = (error: unknown) => failedWith(error, "local_key_missing");
+
+/** The account core holds for this slug, or null when it holds none. */
+export async function heldByCore(client: MigrationDeps["client"], slug: string): Promise<{ device_id: string; subkey_id: string } | null> {
+  const outcome = await client.call("query", JSON.stringify({ type: "list_identities" }));
+  if (outcome.status !== "done") return null;
+  const items = (JSON.parse(outcome.envelope) as { ok?: { items?: Array<{ slug: string; local_device_id: string; active_subkey_id: string }> } }).ok?.items;
+  const held = items?.find((item) => item.slug === slug);
+  return held ? { device_id: held.local_device_id, subkey_id: held.active_subkey_id } : null;
+}
 
 /** Puts the signed-in account into the core runtime and opens its session; safe to repeat. When the keys
- * rotate under the import, re-reads the account and tries again a few times. */
+ * rotate under the import, re-reads the account and tries again a few times. `reloadAccount` gives the page's own
+ * account, renewed when its subkey expired. */
 export async function importIdentity(
   client: MigrationDeps["client"],
   account: LegacyAccount,
@@ -65,7 +77,7 @@ export async function importIdentity(
 ): Promise<MigrationReport["identity"]> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await importIdentityOnce(client, account, fetchCerts);
+      return await importIdentityOnce(client, account, fetchCerts, reloadAccount);
     } catch (error) {
       if (!isStaleImport(error) || attempt >= delays.length) throw error;
       await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
@@ -78,18 +90,34 @@ async function importIdentityOnce(
   client: MigrationDeps["client"],
   account: LegacyAccount,
   fetchCerts: MigrationDeps["fetchCerts"],
+  reloadAccount: () => Promise<LegacyAccount | null>,
 ): Promise<MigrationReport["identity"]> {
   const identities = await ok(client, "query", { type: "list_identities" });
   const item = (identities.items as Array<{ slug: string; local_device_id?: string }>).find((entry) => entry.slug === account.slug);
   const present = item !== undefined && item.local_device_id === account.deviceId;
   if (item && !present) await ok(client, "execute", { type: "remove_from_this_device", slug: account.slug });
-  if (!present) {
-    const certs = await fetchCerts(account);
-    if (!certs) throw new Error(`certificates for ${account.slug} are not on the server`);
-    await ok(client, "migrate", certs);
+  if (item && present) {
+    try {
+      await ensureSession(client, account.slug);
+      return "present";
+    } catch (error) {
+      if (!isLocalKeyMissing(error)) throw error;
+    }
+    // Core kept the account's records but lost its keys (a cut write emptied its key store). The page's copy of the
+    // same device puts them back under the same records, so the history stays.
+    // @story-line web.core.keys-import-again
+    const page = await reloadAccount();
+    if (!page || page.deviceId !== item.local_device_id) {
+      // @story-line web.core.keys-not-imported
+      throw new Error(`local_key_missing: this device lost the keys of ${account.slug}, and this browser has no copy of them`);
+    }
+    account = page;
   }
+  const certs = await fetchCerts(account);
+  if (!certs) throw new Error(`certificates for ${account.slug} are not on the server`);
+  await ok(client, "migrate", certs);
   await ensureSession(client, account.slug);
-  return present ? "present" : "imported";
+  return "imported";
 }
 
 /** The importable rows core does not hold yet. */

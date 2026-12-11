@@ -2,7 +2,7 @@ import type { CryptoOps } from "../http/types";
 import { coreWhisperKeys, type CoreDeviceSealed } from "../application/runtime/core-whisper-port";
 import { quoteOfContent, type MessageQuote } from "./message-quotes";
 import { parseAttachmentsContent, type AttachmentReference } from "../features/attachments/domain/attachment";
-import { shownKeyLines } from "./key-lines";
+import { shownKeyLines, shownTopic } from "./key-lines";
 
 export const WHISPER_CONTENT_TYPE = "huddo/whisper/v1";
 
@@ -20,12 +20,22 @@ export interface WhisperContent {
   keys: WhisperKey[];
 }
 
-/** What a whisper says, sealed together: its text, its files, its key lines and, like any message, at most one quote. */
+/** What a whisper says, sealed together: its text, its files, its key lines and topic and, like any message, at most one quote. */
 export interface WhisperBody {
   text: string;
   quote?: MessageQuote;
   attachments?: AttachmentReference[];
   key_lines?: string[];
+  topic?: string;
+}
+
+/** An opened whisper's quote, key lines and topic, under the names a row uses for them. */
+export function whisperMarks(body: WhisperBody): { quote?: MessageQuote; keyLines?: string[]; messageTopic?: string } {
+  return {
+    ...(body.quote ? { quote: body.quote } : {}),
+    ...(body.key_lines ? { keyLines: body.key_lines } : {}),
+    ...(body.topic !== undefined ? { messageTopic: body.topic } : {}),
+  };
 }
 
 export interface WhisperContext {
@@ -71,10 +81,10 @@ export function sealWhisper(
   devices: readonly WhisperDevice[],
 ): WhisperContent {
   if (devices.length === 0) throw new Error("No devices to whisper to");
-  const { text, quote, attachments, key_lines } = typeof body === "string" ? { text: body } : body;
+  const { text, quote, attachments, key_lines, topic } = typeof body === "string" ? { text: body } : body;
   const contentKey = crypto.generateRandomBytes(32);
   const nonce = crypto.generateRandomBytes(12);
-  const plain = JSON.stringify({ text, ...(quote ? { quotes: [quote] } : {}), ...(attachments?.length ? { attachments } : {}), ...(key_lines?.length ? { key_lines } : {}) });
+  const plain = JSON.stringify({ text, ...(quote ? { quotes: [quote] } : {}), ...(attachments?.length ? { attachments } : {}), ...(key_lines ? { key_lines } : {}), ...(topic !== undefined ? { topic } : {}) });
   const ciphertext = crypto.aeadSeal(contentKey, nonce, encoder.encode(plain), contentAad(ctx));
   const keys = devices.map((d) => {
     const sealed = crypto.hpkeSeal(d.kem_public_key, KEY_INFO, keyAad(ctx, d.device_id), contentKey);
@@ -115,7 +125,15 @@ function whisperBody(plain: Uint8Array): WhisperBody | null {
   const quote = quoteOfContent(parsed);
   const attachments = parseAttachmentsContent({ text: parsed.text, attachments: (parsed as { attachments?: unknown }).attachments ?? [] })?.attachments ?? [];
   const keyLines = shownKeyLines(parsed.text, parsed);
-  return { text: parsed.text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keyLines.length ? { key_lines: keyLines } : {}) };
+  const topic = shownTopic(parsed.text, parsed);
+  return {
+    text: parsed.text,
+    ...(quote ? { quote } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    // An empty list stays: an edit with it shows no key lines, where one without the field keeps the old ones.
+    ...(Array.isArray((parsed as { key_lines?: unknown }).key_lines) ? { key_lines: keyLines } : {}),
+    ...(topic !== undefined ? { topic } : {}),
+  };
 }
 
 function decryptWhisper(crypto: CryptoOps, content: WhisperContent, full: WhisperContext, contentKey: Uint8Array): WhisperBody | null {

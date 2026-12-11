@@ -58,6 +58,8 @@ export interface ConversationSendPresentation {
   addPendingSend(row: PendingSend): void;
   removePendingSend(tempId: string): void;
   promotePendingSend(tempId: string, stored: StoredMessage): void;
+  /** Core's envelope id for the row's send, so its echo clears the row even when the send's answer is lost. */
+  attachEnvelopeId(tempId: string, envelopeId: string): void;
   markPendingFailed(tempId: string, reason: string): void;
   markPendingUnconfirmed(tempId: string, reason: string): void;
   markPendingSending(tempId: string): void;
@@ -72,6 +74,8 @@ export interface ConversationSendAdapter {
     onProgress?: (fraction: number) => void,
   ): Promise<AttachmentMeta>;
   resend(tempId: string): Promise<void>;
+  /** Posts a stored unsent message's envelope again: true when sent, false when refused, null when core stored none. */
+  retryStored(envelopeId: string): Promise<boolean | null>;
   dispose(): void;
 }
 
@@ -239,6 +243,37 @@ export function createConversationSendAdapter({
     if (isConversationActive()) projectError(reason, error);
   }
 
+  /** Posts the envelope core stored for a live row again; false when core stored none, so the caller sends anew. */
+  async function replay(tempId: string, envelopeId: string): Promise<boolean> {
+    presentation.markPendingSending(tempId);
+    try {
+      const sender = coreMessageSender() ?? (await awaitCoreMessageSender());
+      assertActive();
+      // @story-line web.send.replay-live
+      const stored = await sender.retry(envelopeId);
+      assertActive();
+      if (!stored) return false;
+      projectStored(tempId, stored);
+      return true;
+    } catch (error) {
+      try { assertActive(); } catch {
+        presentation.removePendingSend(tempId);
+        return true;
+      }
+      projectFailed(tempId, error);
+      return true;
+    }
+  }
+
+  function projectStoredRetry(stored: StoredMessage): void {
+    presentation.mergeWindow(
+      boundSlug,
+      stored,
+      conversation.kind === "channel" ? conversation.channelId : undefined,
+    );
+    if (isConversationActive()) projectError(null);
+  }
+
   async function send(command: SendMessageCommand): Promise<boolean> {
     let pending: PreparedSend<StoredMessage>;
     try {
@@ -252,10 +287,13 @@ export function createConversationSendAdapter({
       }
       return false;
     }
+    // @story-line web.send.pending-row
     projectPending(pending);
     try {
       const sender = coreMessageSender() ?? (await awaitCoreMessageSender());
       assertActive();
+      // @story-line web.send.envelope-id
+      presentation.attachEnvelopeId(pending.tempId, sender.envelopeId(boundSlug, pending.tempId));
       const request = {
         target: pending.command.target,
         contentType: contentType(pending.command),
@@ -277,6 +315,7 @@ export function createConversationSendAdapter({
         }
       }
       assertActive();
+      // @story-line web.send.stored-row
       projectStored(pending.tempId, stored);
       return true;
     } catch (error) {
@@ -315,6 +354,8 @@ export function createConversationSendAdapter({
       if (resendsInFlight.has(tempId)) return;
       resendsInFlight.add(tempId);
       try {
+        if (row.envelopeId && await replay(tempId, row.envelopeId)) return;
+        // Core never stored this send: sending again with the same key still gives the same envelope id.
         await send({
           target: conversation.kind === "dm"
             ? { kind: "dm", peerSlug: conversation.peerSlug! }
@@ -325,6 +366,22 @@ export function createConversationSendAdapter({
         });
       } finally {
         resendsInFlight.delete(tempId);
+      }
+    },
+    async retryStored(envelopeId) {
+      try {
+        const sender = coreMessageSender() ?? (await awaitCoreMessageSender());
+        assertActive();
+        // @story-line web.send.replay-stored
+        const stored = await sender.retry(envelopeId);
+        assertActive();
+        if (!stored) return null;
+        projectStoredRetry(stored);
+        return true;
+      } catch (error) {
+        try { assertActive(); } catch { return false; }
+        if (isConversationActive()) projectError(formatFailure(error), error);
+        return false;
       }
     },
     dispose() {},

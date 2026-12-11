@@ -82,7 +82,7 @@ const refusalReason = (body: string) => /"reason"\s*:\s*"([a-z_]+)"/.exec(body)?
 const PASSTHROUGH_ERRORS = new Set(["SLOW_MODE", "MESSAGE_TOO_LONG", "SPACE_ARCHIVED"]);
 
 function sendLimitMessage(error: HttpError): string | null {
-  if (error.status !== 429 && error.status !== 413 && error.status !== 403) return null;
+  if (error.status !== 429 && error.status !== 413 && error.status !== 403 && error.status !== 400) return null;
   try {
     const body = JSON.parse(error.body) as { error?: string; message?: string };
     return body.error && PASSTHROUGH_ERRORS.has(body.error) ? body.message ?? null : null;

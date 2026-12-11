@@ -8,7 +8,7 @@ import { previewOf, type LinkPreview } from "./link-preview";
 import { isRevisionContent, parseRevision, type ParsedRevision } from "./revisions";
 import { isWhisperContent, type WhisperContent } from "./whisper";
 import { formatBytes } from "./format-bytes";
-import { shownKeyLines } from "./key-lines";
+import { shownKeyLines, shownTopic } from "./key-lines";
 
 export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -29,6 +29,8 @@ export interface MessageView {
   quote?: MessageQuote;
   /** The lines the sender marked as key, already checked against the text. */
   keyLines?: string[];
+  /** The few words the sender marked as what the message is about (`topic` on the wire), checked against the text. */
+  messageTopic?: string;
 }
 
 /** What one message's content means. Every client reads content through this, and only draws it differently. */
@@ -62,6 +64,7 @@ export function projectContent(contentType: unknown, content: unknown): Projecti
   const preview = previewOf(content);
   const quote = parsed ? quoteOfContent(content) : null;
   const keyLines = parsed ? shownKeyLines(text, content) : [];
+  const messageTopic = parsed ? shownTopic(text, content) : undefined;
   return {
     kind: "message",
     text,
@@ -73,6 +76,7 @@ export function projectContent(contentType: unknown, content: unknown): Projecti
     ...(preview ? { preview } : {}),
     ...(quote ? { quote } : {}),
     ...(keyLines.length ? { keyLines } : {}),
+    ...(messageTopic !== undefined ? { messageTopic } : {}),
   };
 }
 

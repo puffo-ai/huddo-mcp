@@ -13,6 +13,7 @@ import init, {
   blobStreamReference,
   blobStreamSealChunk,
   blobStreamOpenChunk,
+  sendEnvelopeId as wasmSendEnvelopeId,
 } from "puffo-crypto-wasm-v2";
 import wasmUrl from "puffo-crypto-wasm-v2/puffo_crypto_wasm_v2_bg.wasm?url";
 
@@ -25,6 +26,10 @@ export const wasmBlobStream: BlobStreamCrypto = {
   seal: (reference, index, plaintext) => blobStreamSealChunk(reference, index, plaintext),
   open: (reference, index, ciphertext) => blobStreamOpenChunk(reference, index, ciphertext),
 };
+
+/** Core's envelope id for a send with this key. Usable once `createWasmCrypto` has loaded the module. */
+export const sendEnvelopeId = (senderSlug: string, idempotencyKey: string): string =>
+  wasmSendEnvelopeId(senderSlug, idempotencyKey);
 
 export async function createWasmCrypto(): Promise<CryptoOps> {
   await init({ module_or_path: wasmUrl });

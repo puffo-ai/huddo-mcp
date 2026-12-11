@@ -44,6 +44,11 @@ export interface ReactionChip {
   mine: boolean;
 }
 
+/** Who reacted with `chip`, in the order they reacted. The signed-in person is "You". */
+export function reactorNames(chip: ReactionChip, selfSlug: string | null, nameOf: (slug: string) => string): string[] {
+  return chip.slugs.map((s) => (s === selfSlug ? "You" : nameOf(s)));
+}
+
 export const EMPTY_SNAPSHOT: ReactionSnapshot = { asOfSeq: 0, state: new Map() };
 
 export function reactionContent(target: string, emoji: string, add: boolean): ReactionContent {

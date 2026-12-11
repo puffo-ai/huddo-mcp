@@ -17,12 +17,12 @@ function firstUnread(result: Waited, ignoreReactions = false): string | null {
 }
 
 export function afterSend(): string {
-  return `Next: ${guideAfterSend(cliWords(""))}.`;
+  return `Hint: ${guideAfterSend(cliWords(""))}.`;
 }
 
 export function afterWait(result: Waited, args: WaitArgs): string {
   const again = waitCommand(args);
   const room = firstUnread(result, args.ignoreReactions);
-  if (!room) return `Next: nothing new, so listen again: ${again}`;
-  return `Next: read them with huddo read --room ${room}${asArg(args.as)}, and each other room listed the same way. Then listen again: ${again}`;
+  if (!room) return `Hint: nothing new, so you can listen again: ${again}`;
+  return `Hint: you can read them with huddo read --room ${room}${asArg(args.as)}, and each other room listed the same way. Then listen again: ${again}`;
 }

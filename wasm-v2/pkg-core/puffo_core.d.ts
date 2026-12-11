@@ -103,6 +103,11 @@ export function hpkeSeal(recipient_pk: Uint8Array | number[], info: Uint8Array |
 export function notificationAuthorityVersion(): number;
 
 /**
+ * The envelope id core gives a send with `send_key`, so the page can match a pending row to its echo.
+ */
+export function sendEnvelopeId(sender_slug: string, send_key: string): string;
+
+/**
  * SHA-256 over arbitrary bytes. Used by the TS layer to derive
  * DeviceId / SubkeyId values that match server-side
  * ``puffo_crypto::service::ids::derive_public_key_id`` —
@@ -136,6 +141,7 @@ export interface InitOutput {
     readonly hpkeOpen: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly hpkeSeal: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly notificationAuthorityVersion: () => number;
+    readonly sendEnvelopeId: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly sha256: (a: number, b: number) => [number, number];
     readonly wasmcoreruntime_cancel: (a: number, b: bigint) => void;
     readonly wasmcoreruntime_eventsSince: (a: number, b: bigint) => [number, number];

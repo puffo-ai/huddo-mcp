@@ -14,6 +14,7 @@ import { keepKeyHintFor } from "./identity-backup";
 import {
   createChannel,
   createSpace,
+  deleteSpace,
   fetchChannels,
   fetchSpaceMembers,
   fetchSpaces,
@@ -36,7 +37,7 @@ import {
 } from "../src/features/invitations/domain/capability";
 import { fetchRecipientDevices } from "../src/message/recipients";
 import { sealWhisper, WHISPER_CONTENT_TYPE } from "../src/huddo/whisper";
-import { checkKeyLines, droppedKeyLines, keyLinesRefusal, type KeyLineCheck } from "../src/huddo/key-lines";
+import { checkKeyLines, droppedKeyLines, droppedTopic, keyLinesRefusal, topicDrop, type KeyLineCheck, type TopicDrop } from "../src/huddo/key-lines";
 import { REACTION_CONTENT_TYPE, fetchReactionSnapshot, reactionChips, reactionContent } from "../src/huddo/reactions";
 import {
   EDIT_CONTENT_TYPE,
@@ -99,7 +100,7 @@ import { NetworkError } from "./deadline";
 import { cacheFile, cachedFile, extendBack, loadMeta, matches, mergeRevisions, storedRows, syncRoom, type SearchQuery } from "./store";
 import { daemonEnabled, request as requestDaemon } from "./ipc";
 import { deviceRejectionText } from "./device-check";
-import { createFailed, joinFailed, rethrowInviteFailed } from "./room-failure";
+import { archivedRoom, createFailed, deleteFailed, inviteFailed, joinFailed, unlessArchived } from "./room-failure";
 import {
   BLOCKED_TEXT,
   MAX_CHARS_STEPS,
@@ -590,7 +591,9 @@ export async function invite(ctx: Ctx, roomArg?: string) {
   const signer = await coreSigner();
   const scope = { space_grant: { role: "member" as const }, channel_grants: [{ channel_id: room.channelId, role: "member" as const }] };
   // @story-line cli.invite.create
-  const created = await createInviteLink(acct.http, ctx.rt.crypto, signer, { spaceId: room.spaceId, scope, maxUses: null, expiresAt: INVITE_LINK_NEVER_EXPIRES_AT }).catch(rethrowInviteFailed);
+  const created = await createInviteLink(acct.http, ctx.rt.crypto, signer, { spaceId: room.spaceId, scope, maxUses: null, expiresAt: INVITE_LINK_NEVER_EXPIRES_AT }).catch((e) => {
+    throw archivedRoom(e, room, "no one can be invited") ?? inviteFailed(e);
+  });
   const url = `${ORIGIN}${invitePath(created.shortCode)}`;
   roomInvited(acct.identity.slug, room.spaceId, url);
   // @story-line cli.invite.result
@@ -611,6 +614,25 @@ export async function archive(ctx: Ctx, archived: boolean, roomArg?: string) {
   return { json: { spaceId: room.spaceId, room: room.name, archivedAt: resp.archived_at }, text };
 }
 
+// @story cli.delete.run
+export async function deleteRoom(ctx: Ctx, roomArg?: string, extra: readonly string[] = []) {
+  // @story-line cli.delete.usage
+  if (!roomArg || /^\d+$/.test(roomArg) || extra.length) throw new UserError("usage: huddo delete --room <roomId>");
+  const acct = account(ctx);
+  const room = await currentRoom(acct, roomArg);
+  // @story-line cli.delete.request
+  await deleteSpace(acct.http, room.spaceId).catch(deleteFailed(room));
+  // @story-line cli.delete.done
+  updateState(acct.identity.slug, (s) => {
+    if (s.rooms) delete s.rooms[room.spaceId];
+  });
+  // @story-line cli.delete.result
+  return {
+    json: { spaceId: room.spaceId, room: room.name, deleted: true },
+    text: `deleted "${room.name}" (${room.spaceId}): every member is out, and its chats, invite links and home are gone`,
+  };
+}
+
 // @story cli.rename.run
 export async function rename(ctx: Ctx, name: string, roomArg?: string) {
   const next = name.trim();
@@ -622,7 +644,7 @@ export async function rename(ctx: Ctx, name: string, roomArg?: string) {
   const acct = account(ctx);
   const room = await currentRoom(acct, roomArg);
   // @story-line cli.rename.refused
-  await updateSpace(acct.http, room.spaceId, { name: next });
+  await updateSpace(acct.http, room.spaceId, { name: next }).catch(unlessArchived(room, "it can't be renamed"));
   updateState(acct.identity.slug, (s) => {
     // @story-line cli.rename.done
     const cached = s.rooms?.[room.spaceId];
@@ -686,7 +708,7 @@ export async function transfer(ctx: Ctx, who: string, roomArg?: string) {
   // @story-line cli.transfer.heir-self
   if (heir.slug === acct.identity.slug) throw new UserError("pick another member as the new owner");
   // @story-line cli.transfer.done
-  await (await awaitCoreSpaceEvents()).submit([transferEvent(room.spaceId, heir.slug, nonceFrom(ctx.rt.crypto))]);
+  await (await awaitCoreSpaceEvents()).submit([transferEvent(room.spaceId, heir.slug, nonceFrom(ctx.rt.crypto))]).catch(unlessArchived(room, "it can't be handed over"));
   const label = nameAndSlug(heir.name, heir.slug);
   return {
     json: { spaceId: room.spaceId, room: room.name, newOwner: heir.slug },
@@ -1120,7 +1142,7 @@ function readFileArg(path: string): Uint8Array<ArrayBuffer> {
 
 export async function send(
   ctx: Ctx,
-  opts: { text?: string; stdin?: boolean; room?: string; replyTo?: string; files?: string[]; mentions?: string[]; options?: OptionInput[]; form?: unknown; quote?: QuoteInput | null; keyLines?: string[]; extra?: Record<string, unknown> },
+  opts: { text?: string; stdin?: boolean; room?: string; replyTo?: string; files?: string[]; mentions?: string[]; options?: OptionInput[]; form?: unknown; quote?: QuoteInput | null; keyLines?: string[]; topic?: string; extra?: Record<string, unknown> },
 ) {
   // @story-line cli.send.stdin-as-typed
   if (!opts.replyTo && opts.text && !opts.stdin) opts = { ...opts, ...splitTrailingReplyTo(opts.text) };
@@ -1146,7 +1168,7 @@ export async function send(
     opts = { ...opts, text: [tags.join(" "), opts.text ?? ""].filter(Boolean).join(" ") };
   }
   // @story-line cli.send.key-lines-refused
-  refuseWithoutKeyLines(opts.text ?? "", opts.keyLines);
+  refuseWithoutKeyLines(opts.text ?? "", opts.keyLines, opts.topic);
   // @story-line cli.send.quote
   if (quoteIn) opts = { ...opts, extra: { ...opts.extra, quotes: [await roomQuote(acct, room, quoteIn)] } };
   const attachments: AttachmentMeta[] = [];
@@ -1154,15 +1176,16 @@ export async function send(
   for (const path of files) attachments.push(await uploadFileArg(ctx.rt.crypto, acct.http, path));
   const body = opts.text ?? "";
   const keys = checkKeyLines(body, opts.keyLines ?? []);
+  const topic = checkTopic(body, opts.topic);
   const preview = attachments.length || rich || opts.extra ? null : await linkPreview(body, (file) => encryptAndUploadAttachment(ctx.rt.crypto, acct.http, file));
-  const structured = attachments.length || rich || preview || quoteIn || keys.kept.length;
+  const structured = attachments.length || rich || preview || quoteIn || keys.kept.length || topic.kept;
   // @story cli.send.post
   const posted = await postWithLimits(() =>
     postToRoom(
       room,
       structured ? ATTACHMENT_CONTENT_TYPE : "text/plain",
       structured
-        ? { text: body, attachments, ...rich, ...(preview ? { preview } : {}), ...opts.extra, ...(keys.kept.length ? { key_lines: keys.kept } : {}) }
+        ? { text: body, attachments, ...rich, ...(preview ? { preview } : {}), ...opts.extra, ...(keys.kept.length ? { key_lines: keys.kept } : {}), ...topicField(topic) }
         : opts.extra ? { text: body, ...opts.extra } : body,
       opts.replyTo,
     ),
@@ -1176,17 +1199,33 @@ export async function send(
       room: room.name,
       attachments: attachments.map((a) => a.filename),
       ...keyLinesJson(keys),
+      ...topicJson(topic),
       ...(posted.pending ? { pending: true } : {}),
     },
     text: posted.pending
-      ? `pending ${posted.id} for "${room.name}" (${room.spaceId})${keyLinesNote(keys)}\n${PENDING_NOTE}`
-      : `sent ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to "${room.name}" (${room.spaceId})${keyLinesNote(keys)}`,
+      ? `pending ${posted.id} for "${room.name}" (${room.spaceId})${keyLinesNote(keys, topic)}\n${PENDING_NOTE}`
+      : `sent ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to "${room.name}" (${room.spaceId})${keyLinesNote(keys, topic)}`,
   };
 }
 
 const keyLinesJson = (keys: KeyLineCheck) => (keys.kept.length || keys.dropped.length ? { keyLines: keys.kept, droppedKeyLines: keys.dropped } : {});
 
-type KeyLineFlags = { "key-line"?: string[]; "no-key-lines"?: boolean };
+/** The topic a send stores, or the one it drops and why. A long text never gets here with a dropped topic. */
+interface TopicCheck {
+  kept?: string;
+  dropped?: { topic: string; reason: TopicDrop };
+}
+
+function checkTopic(text: string, topic: string | undefined): TopicCheck {
+  if (topic === undefined) return {};
+  const reason = topicDrop(text, topic);
+  return reason ? { dropped: { topic, reason } } : { kept: topic };
+}
+
+const topicField = (topic: TopicCheck) => (topic.kept !== undefined ? { topic: topic.kept } : {});
+const topicJson = (topic: TopicCheck) => ({ ...topicField(topic), ...(topic.dropped ? { droppedTopic: topic.dropped } : {}) });
+
+type KeyLineFlags = { "key-line"?: string[]; "no-key-lines"?: boolean; topic?: string[] };
 
 /** `--no-key-lines` sends a long text without key lines on purpose: an empty list, not an absent one. */
 export function keyLineFlags(flags: KeyLineFlags): string[] | undefined {
@@ -1195,22 +1234,25 @@ export function keyLineFlags(flags: KeyLineFlags): string[] | undefined {
   return flags["no-key-lines"] ? [] : flags["key-line"];
 }
 
-/** Both flags are global, so `edit` would take them and change nothing: an agent believed it had added key lines. */
-export function refuseEditKeyLines(flags: KeyLineFlags) {
-  // @story-line cli.edit.key-lines
-  if (flags["key-line"]?.length || flags["no-key-lines"]) throw new UserError("key lines can only be set when sending; unsend and send again");
+/** One `--topic`; `--no-key-lines` sends a long text with neither key lines nor a topic. */
+export function topicFlag(flags: KeyLineFlags): string | undefined {
+  // @story-line cli.args.topic-conflict
+  if (flags["no-key-lines"] && flags.topic?.length) throw new UserError("give --topic or --no-key-lines, not both");
+  if ((flags.topic?.length ?? 0) > 1) throw new UserError("one topic per message: give --topic once");
+  // A space at an end is never meant, and readers drop a topic that has one.
+  return flags.topic?.[0]?.trim();
 }
 
 /** Runs before any upload, so a refused send leaves nothing behind. `keyLines` is undefined without `--key-line`. */
-function refuseWithoutKeyLines(text: string, keyLines: readonly string[] | undefined) {
-  const refusal = keyLinesRefusal(text, keyLines, { lines: "--key-line", none: "--no-key-lines" });
+function refuseWithoutKeyLines(text: string, keyLines: readonly string[] | undefined, topic: string | undefined) {
+  const refusal = keyLinesRefusal(text, keyLines, { lines: "--key-line", none: "--no-key-lines", topic: "--topic" }, topic);
   if (refusal) throw new UserError(safeLine(refusal));
 }
 
-/** Tells the sender which key lines will not show, and why, so the next message gets them right. */
-function keyLinesNote(keys: KeyLineCheck): string {
-  if (!keys.dropped.length) return "";
-  return `\nkey lines not shown: ${safeLine(droppedKeyLines(keys.dropped))}`;
+/** Tells the sender which key lines and topic will not show, and why, so the next message gets them right. */
+function keyLinesNote(keys: KeyLineCheck, topic: TopicCheck): string {
+  const lines = keys.dropped.length ? `\nkey lines not shown: ${safeLine(droppedKeyLines(keys.dropped))}` : "";
+  return topic.dropped ? `${lines}\ntopic not shown: ${safeLine(droppedTopic(topic.dropped.topic, topic.dropped.reason))}` : lines;
 }
 
 const SLOW_MODE_AUTO_WAIT_MS = 10_000;
@@ -1315,12 +1357,18 @@ async function postRevision(post: () => Promise<Posted>): Promise<Posted> {
 }
 
 // @story cli.edit.run
-export async function edit(ctx: Ctx, opts: { message?: string; text?: string; room?: string }) {
+export async function edit(ctx: Ctx, opts: { message?: string; text?: string; room?: string; keyLines?: string[]; topic?: string }) {
   const message = opts.message?.trim() ?? "";
   const text = opts.text?.trim() ?? "";
   // @story-line cli.edit.no-message
   if (!message) throw new UserError("edit needs the message id (msg_...)");
   if (!text) throw new UserError("edit needs the new text");
+  // @story-line cli.edit.key-lines
+  refuseWithoutKeyLines(text, opts.keyLines, opts.topic);
+  const keys = checkKeyLines(text, opts.keyLines ?? []);
+  const topic = checkTopic(text, opts.topic);
+  // Always with `key_lines`, even empty: readers then show these marks, and never the ones the message had before.
+  const marks = { key_lines: keys.kept, ...topicField(topic) };
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room);
   // @story-line cli.edit.recent
@@ -1328,14 +1376,14 @@ export async function edit(ctx: Ctx, opts: { message?: string; text?: string; ro
   // @story-line cli.edit.not-own
   if (original && original.sender !== acct.identity.slug) throw new UserError("you can only edit your own messages");
   let contentType = EDIT_CONTENT_TYPE;
-  let content: unknown = editContent(message, text);
+  let content: unknown = editContent(message, text, marks);
   // @story-line cli.edit.whisper
   if (original?.whisper) {
     const to = original.whisper.to;
     const devices = await fetchRecipientDevices(acct.http, ctx.rt.crypto, [to, acct.identity.slug]);
     // @story-line cli.edit.no-device
     if (!devices.some((d) => d.slug === to)) throw new UserError(`${to} has no active device to whisper to`);
-    const body = { text, ...(original.quote ? { quote: original.quote } : {}), ...(original.attachments.length ? { attachments: original.attachments } : {}) };
+    const body = { text, ...(original.quote ? { quote: original.quote } : {}), ...(original.attachments.length ? { attachments: original.attachments } : {}), ...marks };
     const sealed = sealWhisper(ctx.rt.crypto, { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to }, body, devices);
     contentType = WHISPER_CONTENT_TYPE;
     content = whisperEditContent(sealed, message);
@@ -1343,9 +1391,9 @@ export async function edit(ctx: Ctx, opts: { message?: string; text?: string; ro
   // @story-line cli.edit.post
   const posted = await postRevision(() => postToRoom(room, contentType, content));
   return {
-    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, message, whisper: Boolean(original?.whisper) },
+    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, message, whisper: Boolean(original?.whisper), ...keyLinesJson(keys), ...topicJson(topic) },
     // @story-line cli.edit.result
-    text: `edited ${message}${original?.whisper ? " (whisper)" : ""} in "${room.name}" (${room.spaceId})`,
+    text: `edited ${message}${original?.whisper ? " (whisper)" : ""} in "${room.name}" (${room.spaceId})${keyLinesNote(keys, topic)}`,
   };
 }
 
@@ -1515,7 +1563,7 @@ async function roomQuote(acct: Account, room: Room, input: QuoteInput): Promise<
 }
 
 // @story cli.whisper.run
-export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room?: string; replyTo?: string; quote?: QuoteInput | null; files?: string[]; keyLines?: string[] }) {
+export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room?: string; replyTo?: string; quote?: QuoteInput | null; files?: string[]; keyLines?: string[]; topic?: string }) {
   const text = opts.text?.trim() ?? "";
   const files = opts.files ?? [];
   // @story-line cli.whisper.no-text
@@ -1524,7 +1572,7 @@ export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room
   if (opts.quote && opts.replyTo) throw new UserError("a message quotes one thing: give a quote or a reply-to, not both");
   if (files.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new UserError(`up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message`);
   // @story-line cli.whisper.key-lines-refused
-  refuseWithoutKeyLines(text, opts.keyLines);
+  refuseWithoutKeyLines(text, opts.keyLines, opts.topic);
   const acct = account(ctx);
   const room = await currentRoom(acct, opts.room, opts.replyTo);
   // @story-line cli.whisper.member
@@ -1545,19 +1593,20 @@ export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room
   const attachments: AttachmentMeta[] = [];
   for (const path of files) attachments.push(await uploadFileArg(ctx.rt.crypto, acct.http, path));
   const keys = checkKeyLines(text, opts.keyLines ?? []);
+  const topic = checkTopic(text, opts.topic);
   const content = sealWhisper(
     ctx.rt.crypto,
     { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to: member.slug },
-    { text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keys.kept.length ? { key_lines: keys.kept } : {}) },
+    { text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keys.kept.length ? { key_lines: keys.kept } : {}), ...topicField(topic) },
     devices,
   );
   // @story-line cli.whisper.post
   const posted = await postWithLimits(() => postToRoom(room, WHISPER_CONTENT_TYPE, content, opts.replyTo));
   const label = nameAndSlug(member.name, member.slug);
   return {
-    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, to: member.slug, attachments: attachments.map((a) => a.filename), ...keyLinesJson(keys) },
+    json: { id: posted.id, seq: posted.seq ?? null, spaceId: room.spaceId, room: room.name, to: member.slug, attachments: attachments.map((a) => a.filename), ...keyLinesJson(keys), ...topicJson(topic) },
     // @story-line cli.whisper.result
-    text: `whispered ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to ${label} in "${room.name}" (${room.spaceId})${keyLinesNote(keys)}`,
+    text: `whispered ${posted.id}${posted.seq ? ` (#${posted.seq})` : ""} to ${label} in "${room.name}" (${room.spaceId})${keyLinesNote(keys, topic)}`,
   };
 }
 
@@ -1658,6 +1707,9 @@ export async function limits(ctx: Ctx, opts: { slow?: string; maxChars?: string;
         ...(maxChars !== undefined ? { max_message_chars: maxChars } : {}),
       });
     } catch (e) {
+      // @story-line cli.limits.archived
+      const archived = archivedRoom(e, room, "its limits can't change");
+      if (archived) throw archived;
       // @story-line cli.limits.not-owner
       if (e instanceof HttpError && e.status === 403) throw new UserError(`only the owner of "${room.name}" or someone paired with them can change its limits`);
       // @story-line cli.limits.refused

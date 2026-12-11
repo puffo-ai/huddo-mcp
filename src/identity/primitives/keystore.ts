@@ -48,6 +48,7 @@ function recordIdentityDeletion(reason: IdentityDeletionReason): void {
 
 import { SUBKEY_ROTATION_MARGIN_MS } from "../../constants/subkey";
 import { openIdb, idbRequest, idbTxDone } from "../../utils/idb-open";
+import { claimRecords, peekRecords, retryWhileKeyUnavailable } from "../../utils/key-slot";
 import { requestPersistence } from "../../utils/storage-health";
 
 export const KEYSTORE_OPEN_RETRIES = 6;
@@ -301,24 +302,25 @@ export class BrowserKeyStore {
     });
   }
 
-  private async ensureWrappingKey(): Promise<CryptoKey> {
-    const db = this.requireDB();
-    const tx = db.transaction(META_STORE, "readonly");
-    const existing: CryptoKey | undefined = await reqResult(
-      tx.objectStore(META_STORE).get(WRAPPING_KEY_ID)
-    );
-    if (existing) return existing;
+  private ensureWrappingKey(): Promise<CryptoKey> {
+    return retryWhileKeyUnavailable(() => this.claimWrappingKey());
+  }
 
-    const key = await crypto.subtle.generateKey(
+  private async claimWrappingKey(): Promise<CryptoKey> {
+    const db = this.requireDB();
+    const [seen] = await peekRecords(db, META_STORE, [WRAPPING_KEY_ID]);
+    if (seen) return seen as CryptoKey;
+    const fresh = await crypto.subtle.generateKey(
       { name: "AES-GCM", length: 256 },
       false,
       ["encrypt", "decrypt"]
     );
-
-    const writeTx = db.transaction(META_STORE, "readwrite");
-    writeTx.objectStore(META_STORE).put(key, WRAPPING_KEY_ID);
-    await txComplete(writeTx);
-    return key;
+    // @story-line web.boot.keystore-key
+    const claimed = await claimRecords<CryptoKey>(db, META_STORE, [WRAPPING_KEY_ID], ([stored], [present]) => {
+      if (stored) return { keep: stored as CryptoKey };
+      return present ? "unavailable" : { write: [fresh] };
+    });
+    return "found" in claimed ? claimed.found : fresh;
   }
 
   private async encrypt(

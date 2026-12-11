@@ -4,12 +4,22 @@ export interface WebLabelEnv {
   pathname: string;
   webdriver: boolean;
   coarsePointer: boolean;
+  /** Opened from a home-screen or desktop icon rather than a browser tab. */
+  pwa?: boolean;
 }
+
+const PWA_DISPLAY_MODES = ["standalone", "fullscreen", "minimal-ui"] as const;
 
 export function webClientLabel(env: WebLabelEnv): string {
   if (env.pathname === "/cmd" || env.pathname.startsWith("/cmd/")) return "cmd";
   if (env.webdriver) return "browser";
-  return env.coarsePointer ? "web/mobile" : "web/desktop";
+  const web = env.coarsePointer ? "web/mobile" : "web/desktop";
+  return env.pwa ? `${web}/pwa` : web;
+}
+
+function isPwa(win: Window): boolean {
+  if ((win.navigator as Navigator & { standalone?: boolean }).standalone === true) return true;
+  return PWA_DISPLAY_MODES.some((mode) => win.matchMedia?.(`(display-mode: ${mode})`).matches === true);
 }
 
 export function browserLabelEnv(win: Window = window): WebLabelEnv {
@@ -17,6 +27,7 @@ export function browserLabelEnv(win: Window = window): WebLabelEnv {
     pathname: win.location.pathname,
     webdriver: win.navigator.webdriver === true,
     coarsePointer: win.matchMedia?.("(pointer: coarse)").matches === true,
+    pwa: isPwa(win),
   };
 }
 
