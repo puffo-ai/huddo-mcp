@@ -79,6 +79,7 @@ export function githubRef(url: string): { label: string; repo: string } | null {
 }
 
 async function unfurled(url: string): Promise<Record<string, unknown> | null> {
+  // @story-line web.link-preview.unfurl
   const response = await fetch(`/huddo-api/unfurl?url=${encodeURIComponent(url)}`);
   return response.ok ? ((await response.json()) as Record<string, unknown>) : null;
 }
@@ -108,6 +109,7 @@ export function fetchedPreview(url: string): Promise<FetchedPreview | null> {
   return pending;
 }
 
+// @story web.link-preview.shrink
 async function shrink(blob: Blob): Promise<File> {
   const bitmap = await createImageBitmap(blob);
   try {
@@ -126,23 +128,31 @@ async function shrink(blob: Blob): Promise<File> {
 
 async function previewImage(src: string, upload: (file: File) => Promise<AttachmentReference>): Promise<AttachmentReference | undefined> {
   try {
+    // @story-line web.link-preview.picture
     const response = await fetch(`/huddo-api/unfurl-image?url=${encodeURIComponent(src)}`);
+    // @story-line web.link-preview.picture-refused
     if (!response.ok) return undefined;
+    // @story-line web.link-preview.upload-picture
     return await upload(await shrink(await response.blob()));
   } catch {
+    // @story-line web.link-preview.no-picture
     return undefined;
   }
 }
 
 async function build(url: string, upload: (file: File) => Promise<AttachmentReference>): Promise<LinkPreview | null> {
   const found = await unfurled(url);
+  // @story-line web.link-preview.unfurl-refused
   if (!found) return null;
+  // @story-line web.link-preview.found
   const title = text(found.title, 200);
   const description = text(found.description, 400);
   const site = text(found.site, 80);
   const src = typeof found.image === "string" ? found.image : null;
   const image = src ? await previewImage(src, upload) : undefined;
+  // @story-line web.link-preview.nothing
   if (!title && !description && !image) return null;
+  // @story-line web.link-preview.ready
   return { url, ...(title ? { title } : {}), ...(description ? { description } : {}), ...(site ? { site } : {}), ...(image ? { image } : {}) };
 }
 
@@ -150,9 +160,12 @@ async function build(url: string, upload: (file: File) => Promise<AttachmentRefe
  * Fetches the first link's page once, as the sender, and returns a preview to send inside the message:
  * readers render it from the message and never contact the linked site.
  */
+// @story web.link-preview.embed
 export function embedPreview(message: string, upload: (file: File) => Promise<AttachmentReference>, timeoutMs = BUILD_TIMEOUT_MS): Promise<LinkPreview | null> {
   const url = firstLink(message);
+  // @story-line web.link-preview.secret
   if (!url || looksSecret(url)) return Promise.resolve(null);
+  // @story-line web.link-preview.no-answer
   return Promise.race([
     build(url, upload).catch(() => null),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),

@@ -789,7 +789,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return wasm_bindgen__convert__closures_____invoke__h1fe5b7fbdbf66476(a, state0.b, arg0, arg1);
+                        return wasm_bindgen__convert__closures_____invoke__h2feb5d7aa198e560(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -874,7 +874,7 @@ function __wbg_get_imports() {
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 135, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h0b208d51b5490beb);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hd3f0a1077cf8f780);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
@@ -902,15 +902,15 @@ function __wbg_get_imports() {
     };
 }
 
-function wasm_bindgen__convert__closures_____invoke__h0b208d51b5490beb(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen__convert__closures_____invoke__h0b208d51b5490beb(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__hd3f0a1077cf8f780(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen__convert__closures_____invoke__hd3f0a1077cf8f780(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
-function wasm_bindgen__convert__closures_____invoke__h1fe5b7fbdbf66476(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h1fe5b7fbdbf66476(arg0, arg1, arg2, arg3);
+function wasm_bindgen__convert__closures_____invoke__h2feb5d7aa198e560(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h2feb5d7aa198e560(arg0, arg1, arg2, arg3);
 }
 
 const WasmEd25519KeyPairFinalization = (typeof FinalizationRegistry === 'undefined')

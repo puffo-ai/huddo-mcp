@@ -52,19 +52,24 @@ async function putPart(nextUrl: () => Promise<string>, body: Uint8Array): Promis
   for (const delay of PART_RETRY_DELAYS_MS) {
     if (delay) await wait(delay);
     try {
+      // @story-line core.upload.part-put
       const resp = await fetch(url, { method: "PUT", body: body as BodyInit });
+      // @story-line core.upload.part-stored
       if (resp.ok) return;
       lastError = new Error(`part upload failed: ${resp.status}`);
+      // @story-line core.upload.part-expired
       if (resp.status === 403 && !refreshed) {
         refreshed = true;
         url = await nextUrl();
         continue;
       }
+      // @story-line core.upload.part-again
       if (!isTransientStatus(resp.status)) break;
     } catch (error) {
       lastError = error;
     }
   }
+  // @story-line core.upload.part-failed
   throw lastError;
 }
 
@@ -78,6 +83,7 @@ export async function uploadLargeAttachment(
   const mimeType = file.type || "application/octet-stream";
   const filename = file.name || "attachment";
   const chunks = streamChunkCount(file.size);
+  // @story-line core.upload.big-start
   const upload = await http.post<Upload>("/blobs/uploads", {
     size_bytes: streamCiphertextBytes(file.size),
     part_size: PART_BYTES,
@@ -88,12 +94,14 @@ export async function uploadLargeAttachment(
     const todo = Array.from({ length: upload.part_count }, (_, i) => i + 1).filter((n) => !done.has(n));
     onProgress?.({ done: done.size, total: upload.part_count });
     const partUrl = (part: number) => async () => {
+      // @story-line core.upload.part-url
       const { urls } = await http.post<{ urls: { url: string }[] }>(
         `/blobs/uploads/${encodeURIComponent(upload.upload_id)}/parts`,
         { part_numbers: [part] },
       );
       return absolute(http, urls[0]!.url);
     };
+    // @story-line core.upload.parts
     for (const part of todo) {
       const first = (part - 1) * CHUNKS_PER_PART;
       const last = Math.min(first + CHUNKS_PER_PART, chunks);
@@ -106,8 +114,10 @@ export async function uploadLargeAttachment(
       done.add(part);
       onProgress?.({ done: done.size, total: upload.part_count });
     }
+    // @story-line core.upload.complete
     await http.post(`/blobs/uploads/${encodeURIComponent(upload.upload_id)}/complete`);
   } catch (error) {
+    // @story-line core.upload.abort
     void http.delete(`/blobs/uploads/${encodeURIComponent(upload.upload_id)}`).catch(() => undefined);
     throw error;
   }
@@ -173,8 +183,11 @@ export async function downloadLargeAttachment(
   const size = meta.size_bytes ?? meta.size;
   const chunks = streamChunkCount(size, chunkSize);
   const total = streamCiphertextBytes(size, chunkSize);
+  // @story-line core.download.big-link
   const { url } = await http.get<{ url: string }>(`/blobs/${encodeURIComponent(meta.blob_id)}/url`);
+  // @story-line core.download.big-stream
   const resp = await fetch(absolute(http, url));
+  // @story-line core.download.big-refused
   if (!resp.ok || !resp.body) throw new BlobDownloadError(`attachment ${meta.blob_id} download failed: ${resp.status}`, resp.status);
   const reader = resp.body.getReader();
   let pending: Uint8Array = new Uint8Array(0);
@@ -199,5 +212,6 @@ export async function downloadLargeAttachment(
     if (offset) pending = pending.slice(offset);
   }
   if (received !== total || index !== chunks - 1) throw new BlobDownloadError(`attachment ${meta.blob_id} is incomplete`);
+  // @story-line core.download.big-opened
   await openNext(pending);
 }

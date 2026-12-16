@@ -99,15 +99,16 @@ core:
                           --quote-file <name|blob id> or --quote-message <msg id> (--quote-text:
                           a part; not a whisper) or --quote-link. Not with --reply-to.
                           --key-line LINE (repeatable) marks a key line of the message:
-                          a short phrase or one sentence, copied word for word
-                          from within one line of the text, not a whole line or
-                          paragraph. Up to ${MAX_KEY_LINES}, together at most ${MAX_KEY_SHARE * 100}% of the
-                          text, else none are kept; none under ${MIN_KEY_TEXT_CHARS} characters, where a
-                          Chinese, Japanese or Korean character counts 2; a line
-                          that cuts a mention, link or code is dropped. One line
+                          an exact copy from a single line of the text. In this room,
+                          readers can see what matters to them and what they can skip.
+                          Up to ${MAX_KEY_LINES}, together at most ${MAX_KEY_SHARE * 100}% of the
+                          text, else none are kept; none under ${MIN_KEY_TEXT_CHARS} characters.
+                          CJK, full-width forms and non-BMP code points such
+                          as the emoji 😀 count double. A line that cuts a mention,
+                          link or code is dropped. One line
                           each (no \\n). The output names the dropped lines and
-                          why. --topic WORDS (once) marks what the message is
-                          about: a few words copied word for word from the
+                          why. --topic WORDS (once) lets readers decide whether
+                          to read from the topic alone. Copy it from one line of the
                           text, at most ${MAX_TOPIC_CHARS} characters counted as above, not
                           inside a longer word. ${MIN_KEY_TEXT_CHARS}+ characters are not sent
                           without --key-line and --topic, nor when every key

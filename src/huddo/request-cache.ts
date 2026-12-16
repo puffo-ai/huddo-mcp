@@ -7,6 +7,7 @@ const entries = new Map<string, Entry>();
 /** One request per key within `ttlMs`, shared across remounts; a failed request is not kept. */
 export function cachedRequest<T>(key: string, load: () => Promise<T>, ttlMs = REQUEST_TTL_MS): Promise<T> {
   const hit = entries.get(key);
+  // @story-line web.request-cache.hit
   if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
   const value = load();
   entries.set(key, { at: Date.now(), value });

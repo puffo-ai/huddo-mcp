@@ -35,7 +35,7 @@ import {
   INVITE_LINK_NEVER_EXPIRES_AT,
   type InvitationLinkPreview,
 } from "../src/features/invitations/domain/capability";
-import { fetchRecipientDevices } from "../src/message/recipients";
+import { fetchWhisperRecipients } from "../src/message/recipients";
 import { sealWhisper, WHISPER_CONTENT_TYPE } from "../src/huddo/whisper";
 import { checkKeyLines, droppedKeyLines, droppedTopic, keyLinesRefusal, topicDrop, type KeyLineCheck, type TopicDrop } from "../src/huddo/key-lines";
 import { REACTION_CONTENT_TYPE, fetchReactionSnapshot, reactionChips, reactionContent } from "../src/huddo/reactions";
@@ -100,7 +100,7 @@ import { NetworkError } from "./deadline";
 import { cacheFile, cachedFile, extendBack, loadMeta, matches, mergeRevisions, storedRows, syncRoom, type SearchQuery } from "./store";
 import { daemonEnabled, request as requestDaemon } from "./ipc";
 import { deviceRejectionText } from "./device-check";
-import { archivedRoom, createFailed, deleteFailed, inviteFailed, joinFailed, unlessArchived } from "./room-failure";
+import { archivedRoom, createFailed, deleteFailed, handoverFailed, inviteFailed, joinFailed, unlessArchived } from "./room-failure";
 import {
   BLOCKED_TEXT,
   MAX_CHARS_STEPS,
@@ -681,7 +681,8 @@ export async function leave(ctx: Ctx, roomArg?: string, to?: string) {
     throw new UserError(`only the owner of "${room.name}" can hand it over`);
   }
   // @story-line cli.leave.submit
-  await (await awaitCoreSpaceEvents()).submit(leaveEvents(room.spaceId, [], heir?.slug, nonceFrom(ctx.rt.crypto)));
+  const leaving = (await awaitCoreSpaceEvents()).submit(leaveEvents(room.spaceId, [], heir?.slug, nonceFrom(ctx.rt.crypto)));
+  await (heir ? leaving.catch(handoverFailed(room, nameAndSlug(heir.name, heir.slug))) : leaving);
   updateState(acct.identity.slug, (s) => {
     if (s.rooms) delete s.rooms[room.spaceId];
   });
@@ -708,7 +709,7 @@ export async function transfer(ctx: Ctx, who: string, roomArg?: string) {
   // @story-line cli.transfer.heir-self
   if (heir.slug === acct.identity.slug) throw new UserError("pick another member as the new owner");
   // @story-line cli.transfer.done
-  await (await awaitCoreSpaceEvents()).submit([transferEvent(room.spaceId, heir.slug, nonceFrom(ctx.rt.crypto))]).catch(unlessArchived(room, "it can't be handed over"));
+  await (await awaitCoreSpaceEvents()).submit([transferEvent(room.spaceId, heir.slug, nonceFrom(ctx.rt.crypto))]).catch(handoverFailed(room, nameAndSlug(heir.name, heir.slug)));
   const label = nameAndSlug(heir.name, heir.slug);
   return {
     json: { spaceId: room.spaceId, room: room.name, newOwner: heir.slug },
@@ -1380,11 +1381,11 @@ export async function edit(ctx: Ctx, opts: { message?: string; text?: string; ro
   // @story-line cli.edit.whisper
   if (original?.whisper) {
     const to = original.whisper.to;
-    const devices = await fetchRecipientDevices(acct.http, ctx.rt.crypto, [to, acct.identity.slug]);
+    const { devices, accounts } = await fetchWhisperRecipients(acct.http, ctx.rt.crypto, [to, acct.identity.slug]);
     // @story-line cli.edit.no-device
     if (!devices.some((d) => d.slug === to)) throw new UserError(`${to} has no active device to whisper to`);
     const body = { text, ...(original.quote ? { quote: original.quote } : {}), ...(original.attachments.length ? { attachments: original.attachments } : {}), ...marks };
-    const sealed = sealWhisper(ctx.rt.crypto, { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to }, body, devices);
+    const sealed = sealWhisper(ctx.rt.crypto, { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to }, body, devices, accounts);
     contentType = WHISPER_CONTENT_TYPE;
     content = whisperEditContent(sealed, message);
   }
@@ -1585,7 +1586,7 @@ export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room
   // @story-line cli.whisper.too-long
   if (chars > maxChars) throw new UserError(`message is ${chars} characters; this huddo allows at most ${maxChars}`);
   // @story-line cli.whisper.devices-call
-  const devices = await fetchRecipientDevices(acct.http, ctx.rt.crypto, [member.slug, acct.identity.slug]);
+  const { devices, accounts } = await fetchWhisperRecipients(acct.http, ctx.rt.crypto, [member.slug, acct.identity.slug]);
   // @story-line cli.whisper.no-device
   if (!devices.some((d) => d.slug === member.slug)) throw new UserError(`${opts.to} has no active device to whisper to`);
   // The quote is sealed with the text, so only the two of you see what it quotes.
@@ -1599,6 +1600,7 @@ export async function whisper(ctx: Ctx, opts: { text?: string; to?: string; room
     { spaceId: room.spaceId, channelId: room.channelId, sender: acct.identity.slug, to: member.slug },
     { text, ...(quote ? { quote } : {}), ...(attachments.length ? { attachments } : {}), ...(keys.kept.length ? { key_lines: keys.kept } : {}), ...topicField(topic) },
     devices,
+    accounts,
   );
   // @story-line cli.whisper.post
   const posted = await postWithLimits(() => postToRoom(room, WHISPER_CONTENT_TYPE, content, opts.replyTo));

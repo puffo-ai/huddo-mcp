@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { registerNewDevice } from "../src/identity/device/register-device";
-import { canRegisterAgain, deviceRejection } from "./device-check";
+import { IDENTITY_GONE, canRegisterAgain, deviceRejection, missingCert } from "./device-check";
 import { acquireProcessLock, identityDir, readJson, releaseProcessLock, writeJson } from "./home";
 import { accountFor, activeSlug, type Runtime } from "./runtime";
 
@@ -61,7 +61,7 @@ export function reregisterNotice(as?: string): string | null {
     const last = readJson<RegisterRecord>(record);
     if (!last?.registered || last.told !== false) return null;
     writeJson(record, { ...last, told: true });
-    return `This device was registered again at ${whenUtc(last.at)}, so whispers sent to the old device before then can't be read. Say so in your original chat.`;
+    return `This device was registered again at ${whenUtc(last.at)}, so whispers sent to the old device before then without an account whisper key can't be read. Say so in your original chat.`;
   } catch {
     return null;
   }
@@ -89,6 +89,8 @@ export async function recoverDevice(rt: Runtime, as: string | undefined, e: unkn
     await acct.http.rotateSubkey();
     return null;
   } catch (check) {
+    // @story-line cli.error.identity-gone
+    if (missingCert(check) === "identity") return { registered: false, note: IDENTITY_GONE };
     if (!canRegisterAgain(deviceRejection(check))) return null;
   }
   const got = await registerAgain(rt, slug, acct.identity.device_id, acct.identity.server_url);

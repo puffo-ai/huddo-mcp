@@ -1,7 +1,7 @@
 import { HttpError } from "../src/http/types";
 import { fetchSpaces } from "../src/features/spaces/adapters";
 import { messageLink, targetFromSearch, type MessageTarget } from "../src/huddo/message-link";
-import { roomIdFromJoinTarget } from "../src/huddo/room-link";
+import { malformedRoomId, malformedRoomIdText, roomIdFromJoinTarget } from "../src/huddo/room-link";
 import { updateProfile } from "../src/ui/services/profile-service";
 import { ORIGIN, type Room } from "./home";
 import * as ops from "./ops";
@@ -71,6 +71,9 @@ function refuseOtherHost(arg: string): void {
 export async function join(ctx: ops.Ctx, invite: string, name?: string, avatar?: string) {
   const target = parseMessageLink(invite);
   if (!target) {
+    const malformed = malformedRoomId(invite);
+    // @story-line cli.join.room-id-malformed
+    if (malformed) throw new UserError(malformedRoomIdText(malformed));
     const roomId = roomIdFromJoinTarget(invite);
     if (!roomId) return ops.join(ctx, invite, name, avatar);
     refuseOtherHost(invite);

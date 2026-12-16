@@ -72,6 +72,7 @@ export function runCoreHost(config: HostConfig, deps: HostDeps): Promise<void> {
     fail("Web Locks are not available", "no_web_locks");
     return Promise.resolve();
   }
+  // @story-line web.core.take-lock
   return deps.locks.request(CORE_LOCK, async () => {
     let runtime: RuntimeHandle;
     try {

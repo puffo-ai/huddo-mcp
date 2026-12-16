@@ -16,17 +16,16 @@ import { createCoreMessageReader } from "./core-message-reader";
 import { createCoreMessageSender } from "./core-message-sender";
 import { createCoreReadState } from "./core-read-state";
 import { createCoreSpaceEvents } from "./core-space-events";
-import { createCoreWhisperKeys } from "./core-whisper-keys";
+import { createCoreWhisperKeys, publishAccountKeyAtStart, type AccountKeyEvent } from "./core-whisper-keys";
 import { publishCoreEvents, registerRealtimeStateQuery, subscribeCoreEvents } from "./core-events";
 import type { HostStatus } from "./host";
 import type { LegacyCerts } from "./legacy-identity";
 import {
-  backfillLegacyChannels,
+  backfillMissing,
   ensureSession,
   heldByCore,
   importHistory,
   importIdentity,
-  rowsMissingFromCore,
   type LegacyAccount,
   type LegacyRow,
   type MigrationReport,
@@ -45,7 +44,8 @@ export type BridgeEvent =
   /** A tab that runs the runtime answered this one. */
   | Readonly<{ type: "answered" }>
   | Readonly<{ type: "host"; status: HostStatus }>
-  | Readonly<{ type: "sync_failed"; error: unknown }>;
+  | Readonly<{ type: "sync_failed"; error: unknown }>
+  | AccountKeyEvent;
 
 export type CoreSessionDeps = Readonly<{
   startClient: typeof startCoreClient;
@@ -374,6 +374,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
       if (events.some((event) => READ_STATE_EVENTS.has(event.type))) deps.readStateChanged();
       for (const event of events) {
         if (event.type === "sync_failed") deps.report({ type: "sync_failed", error: event });
+        // @story-line web.core.first-sync
         if (event.type === "sync_completed" && event.has_more === false) synced();
         if (REFRESH_EVENTS.has(event.type)) deps.messagesChanged();
       }
@@ -396,6 +397,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
   const stopWake = (deps.watchWake ?? watchWake)(() => {
     // @story-line web.core.start-again
     if (failedStart) return startUp();
+    // @story-line web.core.relay-reconnect
     void client.call("execute", JSON.stringify({ type: "realtime_reconnect" })).catch(() => undefined);
   });
   startUp();
@@ -436,13 +438,14 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
         deps.installTransport(createCoreHttpTransport(client, apiUrl.replace(/\/+$/, ""), slug));
         deps.installSpaceEvents(createCoreSpaceEvents(client, slug));
       }
+      // @story-line web.core.synced-before
       if (await lastSyncDone(client)) synced();
       await firstSync;
     })().then(
       () => {
         if (stopped) return;
         deps.installSender(createCoreMessageSender(client));
-        deps.installWhisperKeys(createCoreWhisperKeys(client, slug));
+        deps.installWhisperKeys(publishAccountKeyAtStart(createCoreWhisperKeys(client, slug), (event) => stopped || deps.report(event)));
         deps.installReadState(createCoreReadState(client));
         // Giving up keeps start-up running, so a tab that opens later and leads can still rescue this one.
         if (abandoned || retry) deps.report({ type: "recovered" });
@@ -454,6 +457,7 @@ export function startCoreSession(slug: string, apiUrl: string, deps: CoreSession
           stalled = true;
           abandoned = true;
         } else failedStart = true;
+        // @story-line web.core.start-up-failed
         deps.report(failure(withCause(error), reason));
       },
     );
@@ -565,6 +569,7 @@ export function startCoreHistory(slug: string, deps: CoreHistoryDeps): () => voi
     watch: ReturnType<typeof watchFullSync>,
     live: () => boolean,
   ): Promise<(() => Promise<void>) | null> {
+    // @story-line web.core.history-copied-before
     if (deps.marker.getItem(migratedKey(slug)) === "1") return null;
     const syncedBefore = await lastSyncDone(client);
     const rows = await deps.listMessages();
@@ -580,12 +585,13 @@ export function startCoreHistory(slug: string, deps: CoreHistoryDeps): () => voi
         const second = await importHistory(client, rows);
         last = { ...second, imported: first.imported + second.imported };
       }
-      const backfilled = last.unsynced > 0 ? await backfillLegacyChannels(client, await rowsMissingFromCore(client, rows)) : 0;
-      if (live()) finish(last, backfilled);
+      const backfilled = last.unsynced > 0 ? await backfillMissing(client, rows, deps.marker, migratedKey(slug)) : 0;
+      if (backfilled !== null && live()) finish(last, backfilled);
     };
   }
 
   function finish(counts: Omit<MigrationReport, "identity" | "backfilled">, backfilled: number): void {
+    // @story-line web.core.history-copied
     deps.marker.setItem(migratedKey(slug), "1");
     deps.report({ type: "migrated", report: { identity: "present", ...counts, backfilled } });
   }

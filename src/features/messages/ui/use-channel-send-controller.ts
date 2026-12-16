@@ -85,6 +85,7 @@ export function useChannelSendController({ spaceId, channelId, identity, http, r
       send(text: string, attachments: AttachmentMeta[] = [], replyToId?: string, preview?: unknown) {
         return adapter.send({
           target: { kind: "channel", channelId: channelId ?? "", spaceId: spaceId ?? null },
+          // @story-line web.send.with-files
           content: attachments.length === 0 && !preview ? { kind: "text", text } : { kind: "attachments", text, attachments, ...(preview ? { preview } : {}) },
           replyToId,
         });

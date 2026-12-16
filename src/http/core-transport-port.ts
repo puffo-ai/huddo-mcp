@@ -10,13 +10,16 @@ let installed: CoreHttpTransport | null = null;
 let coreSignsAll = false;
 const waiters = new Set<Readonly<{ wake(): void; fail(error: Error): void }>>();
 
+// @story web.api.core-transport
 export function installCoreHttpTransport(transport: CoreHttpTransport | null): void {
   installed = transport;
+  // @story-line web.api.core-ready
   if (transport) for (const waiter of [...waiters]) waiter.wake();
 }
 
 /** Core could not start: requests already waiting for it fail now instead of at their timeout. */
 export function failCoreSigning(reason: string): void {
+  // @story-line web.api.core-not-running
   for (const waiter of [...waiters]) waiter.fail(new CoreRequestError("core_not_running", reason));
 }
 
@@ -94,13 +97,16 @@ export async function awaitCoreHttpTransportFor(
   timeoutMs: number,
 ): Promise<CoreHttpTransport | null> {
   if (!corePassthroughAllowed(method, path)) return null;
+  // @story-line web.api.core-installed
   if (matches(installed, serverUrl, slug)) return installed;
   if (!coreSignsAll) return null;
+  // @story-line web.api.core-wait
   return new Promise((resolve, reject) => {
     const waiter = {
       wake() {
         if (!matches(installed, serverUrl, slug)) return;
         done();
+        // @story-line web.api.core-waiter-wakes
         resolve(installed);
       },
       fail(error: Error) {
@@ -112,6 +118,7 @@ export async function awaitCoreHttpTransportFor(
       waiters.delete(waiter);
       clearTimeout(timer);
     };
+    // @story-line web.api.core-wait-timeout
     const timer = setTimeout(() => waiter.fail(new HttpTimeoutError(method, path, timeoutMs)), timeoutMs);
     waiters.add(waiter);
   });

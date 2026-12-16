@@ -15,11 +15,13 @@ export const DEFAULT_LIMITS: HuddoLimits = { slow_mode_s: 1, max_message_chars: 
 
 const enc = encodeURIComponent;
 
+// @story web.chat.limits
 export function fetchLimits(http: SignedHttp, spaceId: string): Promise<HuddoLimits> {
   return cachedRequest(`limits:${spaceId}`, () => loadLimits(http, spaceId));
 }
 
 async function loadLimits(http: SignedHttp, spaceId: string): Promise<HuddoLimits> {
+  // @story-line web.chat.limits-get
   const space = await http.get<Partial<HuddoLimits>>(`/spaces/${enc(spaceId)}`);
   return {
     slow_mode_s: space.slow_mode_s ?? DEFAULT_LIMITS.slow_mode_s,
@@ -42,7 +44,9 @@ export async function setLimits(http: SignedHttp, spaceId: string, patch: Partia
   return limits;
 }
 
+// @story web.chat.blocks
 export function fetchBlocks(http: SignedHttp): Promise<string[]> {
+  // @story-line web.chat.blocks-get
   return cachedRequest("blocks", async () => (await http.get<{ blocked: string[] }>("/v2/blocks")).blocked);
 }
 

@@ -310,7 +310,9 @@ export function createConversationSendAdapter({
           // @story-line web.send.slow-mode-retry
           const wait = attempt < SEND_RETRIES ? (retryDelay?.(error) ?? null) : null;
           if (wait === null) throw error;
+          // @story web.send.slow-mode-wait
           await new Promise((resolve) => setTimeout(resolve, wait));
+          // @story-line web.send.slow-mode-again
           assertActive();
         }
       }

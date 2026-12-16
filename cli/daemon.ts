@@ -12,18 +12,47 @@ import { VERSION } from "./version";
 import { buildStamp, daemonEndpoint, daemonLogPath, recordDaemonFailure, request as requestIpc, sameToken } from "./ipc";
 import { subscribeCoreEvents } from "../src/platform/web/core-runtime/core-events";
 import { attachCore, detachCore } from "./core";
+import { IDENTITY_GONE, canRegisterAgain, deviceRejection, isRevocation, missingCert } from "./device-check";
+import { registerAgain } from "./device-recovery";
+import { publishAccountKey } from "./account-key";
 import type { CoreSession } from "../src/platform/web/core-runtime/bridge";
+import { heldByCore } from "../src/platform/web/core-runtime/migrate";
 
 const IDENTITY_CHECK_MS = 5_000;
 
 /** Core signs the session out on these; the daemon stops and says why instead of serving a dead identity. */
 const DEVICE_GONE = new Set(["device_revoked", "device_expired", "operator_revoked"]);
 
+const syncFailure = (event: { type: string } & Record<string, unknown>): string | null =>
+  event.type === "sync_failed" ? String(event.code ?? (event.error as { code?: unknown } | undefined)?.code ?? "") : null;
+
 export function deviceGone(event: { type: string } & Record<string, unknown>, slug: string): string | null {
   if (event.type === "session_closed" && event.slug === slug) return "core closed this identity's session";
-  if (event.type !== "sync_failed") return null;
-  const code = String(event.code ?? (event.error as { code?: unknown } | undefined)?.code ?? "");
-  return DEVICE_GONE.has(code) ? `the server rejected this device (${code})` : null;
+  const code = syncFailure(event);
+  return code !== null && DEVICE_GONE.has(code) ? `the server rejected this device (${code})` : null;
+}
+
+/** Core's answer to `cert_not_found` and other subkey rejections; only a device check tells a stale subkey from an
+ * unknown device. */
+const SUBKEY_STALE = "auth_subkey_stale";
+/** At most one device check this often, while core keeps reporting a stale subkey. */
+export const DEVICE_CHECK_MS = 60_000;
+/** Rejected device checks in a row after which the daemon stops (formal/cli/DeviceRecovery.tla `N`). */
+export const DEVICE_REJECTIONS = 3;
+
+/**
+ * The device recovery of each identity in this daemon process. It outlives a Session, which `serve` makes again after
+ * a registration or a switch of identity, so the process registers an identity at most once and keeps its count of
+ * rejected checks in a row.
+ */
+const recoveries = new Map<string, { registered: boolean; rejections: number; checkedAt: number }>();
+const recoveryOf = (slug: string) => {
+  let state = recoveries.get(slug);
+  if (!state) recoveries.set(slug, (state = { registered: false, rejections: 0, checkedAt: Number.NEGATIVE_INFINITY }));
+  return state;
+};
+export function resetDeviceRecoveryForTests(): void {
+  recoveries.clear();
 }
 
 type RealtimeStatus = { state?: string; last_error?: string | null };
@@ -40,12 +69,20 @@ export class Session {
   private readonly unsubscribe: () => void;
   lastError: string | null = null;
   readonly ready: Promise<void>;
+  private checking = false;
+  private stopped = false;
 
-  constructor(rt: Runtime, readonly acct: Account, stop: (why: string) => void) {
+  constructor(
+    rt: Runtime,
+    readonly acct: Account,
+    stop: (why: string) => void,
+    private readonly restart: (session: Session) => void,
+  ) {
     this.slug = acct.identity.slug;
     this.unsubscribe = subscribeCoreEvents((events) => {
       const why = events.map((event) => deviceGone(event, this.slug)).find(Boolean);
-      if (why) stop(why);
+      if (why) return stop(why);
+      if (events.some((event) => syncFailure(event) === SUBKEY_STALE)) void this.checkDevice(rt, stop);
     });
     this.ready = attachCore(rt, this.slug).then(
       (core) => {
@@ -53,9 +90,74 @@ export class Session {
         this.beat();
         this.timers.push(setInterval(() => this.beat(), PRESENCE_HEARTBEAT_MS));
         log(`serving ${this.slug} through core`);
+        // Once per start: a refusal or no answer keeps the daemon serving and is tried at the next start.
+        void publishAccountKey(rt.crypto, acct).then(
+          (outcome) => {
+            if (outcome !== "present") log(`account whisper key for ${this.slug}: ${outcome}`);
+          },
+          (e: unknown) => log(`account whisper key for ${this.slug}: ${errorText(e)}`),
+        );
       },
       (e: unknown) => this.fail(e),
     );
+  }
+
+  /**
+   * After core reports a stale subkey, checks the device with one device-signed subkey rotation. A device the server
+   * does not know is registered again with the root key, once per daemon process and once an hour per identity
+   * (`registerAgain`); `serve` then restarts the session on the new device. A revocation stops at once, and
+   * `DEVICE_REJECTIONS` rejected checks in a row stop. Storage errors and an unreachable server are never counted.
+   */
+  // @story cli.daemon.device-check
+  async checkDevice(rt: Runtime, stop: (why: string) => void): Promise<void> {
+    const recovery = recoveryOf(this.slug);
+    if (this.stopped || this.checking || Date.now() - recovery.checkedAt < DEVICE_CHECK_MS) return;
+    this.checking = true;
+    recovery.checkedAt = Date.now();
+    const rejected = (why: string) => {
+      this.fail(why);
+      recovery.rejections += 1;
+      // @story-line cli.daemon.device-stop
+      if (recovery.rejections >= DEVICE_REJECTIONS) stop(why);
+    };
+    try {
+      // Core signs with the device it opened. After a registration whose new subkey could not be made yet, that is
+      // still the old device, so a check that the file's device passes would not help: open core again instead.
+      const held = this.core ? await heldByCore(this.core.client, this.slug) : null;
+      if (this.stopped) return;
+      if (held && held.device_id !== this.acct.identity.device_id) {
+        // @story-line cli.daemon.core-reopened
+        rejected(`core still signs with device ${held.device_id}, not ${this.acct.identity.device_id}`);
+        this.restart(this);
+        return;
+      }
+      await this.acct.http.rotateSubkey();
+      // @story-line cli.daemon.subkey-renewed
+      recovery.rejections = 0;
+    } catch (e) {
+      if (this.stopped) return;
+      const code = deviceRejection(e);
+      if (isRevocation(code)) return stop(`the server rejected this device (${code})`);
+      // @story-line cli.daemon.identity-gone
+      if (missingCert(e) === "identity") return stop(IDENTITY_GONE);
+      if (!canRegisterAgain(code)) return;
+      let why = `the server does not know this device (${code})`;
+      if (!recovery.registered) {
+        recovery.registered = true;
+        // @story-line cli.daemon.device-recovery
+        const got = await registerAgain(rt, this.slug, this.acct.identity.device_id, this.acct.identity.server_url);
+        if (got.ok) {
+          // @story-line cli.daemon.device-registered
+          log(`registered ${this.slug} again as device ${got.device}`);
+          recovery.rejections = 0;
+          return;
+        }
+        why = `${why}, and registering it again failed: ${got.reason}`;
+      }
+      if (!this.stopped) rejected(why);
+    } finally {
+      this.checking = false;
+    }
   }
 
   private fail(e: unknown): void {
@@ -74,11 +176,23 @@ export class Session {
   }
 
   stop(): void {
+    this.stopped = true;
     this.unsubscribe();
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
     detachCore();
   }
+}
+
+/**
+ * Stops `stale` when it is still the session that serves, so the next sync opens core again on the identity file's
+ * device; returns the session that serves now. A session that serve already replaced changes nothing.
+ */
+export function restartIfCurrent(current: Session | null, stale: Session): Session | null {
+  if (current !== stale) return current;
+  log(`opening core again for ${stale.slug} on device ${stale.acct.identity.device_id}`);
+  stale.stop();
+  return null;
 }
 
 // @story cli.daemon-run.start
@@ -110,6 +224,12 @@ async function serve(): Promise<void> {
   const startedAt = Date.now();
   const build = buildStamp();
 
+  // A session whose core signs with an older device than the identity file's: stop it, so the next sync opens core
+  // again on the file's device.
+  const restart = (stale: Session): void => {
+    session = restartIfCurrent(session, stale);
+  };
+
   const sync = (): Session | null => {
     const slug = activeSlug();
     const device = slug ? rt.keyStore.identity(slug)?.device_id : undefined;
@@ -119,7 +239,7 @@ async function serve(): Promise<void> {
       session.stop();
       session = null;
     }
-    if (slug) session = new Session(rt, accountFor(rt, slug), shutdown);
+    if (slug) session = new Session(rt, accountFor(rt, slug), shutdown, restart);
     return session;
   };
 

@@ -28,7 +28,8 @@ import { SERVER_URL, acquireProcessLock, homeDir, localEndpoint, readJson, write
 import { FileKeyStore } from "./keystore";
 import { legacyRooms, retireLegacyRooms } from "./store";
 import { log } from "./daemon-log";
-import { activeSlug, type Runtime } from "./runtime";
+import { accountFor, activeSlug, type Runtime } from "./runtime";
+import type { Session } from "../src/identity/primitives/keystore";
 
 const WORKER_MARK = "huddo-core-worker";
 const STORAGE_KEY_BYTES = 32;
@@ -116,6 +117,18 @@ function report(event: BridgeEvent, fail: (error: string) => void): void {
 let attached: { slug: string; session: Promise<CoreSession>; stop(): void } | null = null;
 
 /**
+ * The session of the device in the identity file. When it has none, as just after the device was registered again, a
+ * new subkey for that device first, so core opens it and not an older device that core still holds (#1524).
+ */
+export async function fileDeviceSession(rt: Runtime, slug: string): Promise<Session | null> {
+  const session = await rt.keyStore.loadSession(slug);
+  if (session) return session;
+  // @story-line cli.core.file-device
+  await accountFor(rt, slug).http.ensureAccountSubkey().catch(() => undefined);
+  return rt.keyStore.loadSession(slug);
+}
+
+/**
  * Runs the account in core: imports the identity the first time, then core signs every request it can and owns
  * sends, space events, whispers and read state, as in the web app.
  */
@@ -127,7 +140,7 @@ export function attachCore(rt: Runtime, slug: string, serverUrl = SERVER_URL): P
   const failed = new Promise<never>((_, reject) => (fail = (error) => reject(new Error(error))));
   const stop = startCoreSession(slug, serverUrl, {
     startClient: (_config, handlers) => deferredClient(handlers ?? {}),
-    loadSession: (account) => rt.keyStore.loadSession(account),
+    loadSession: (account) => fileDeviceSession(rt, account),
     fetchCerts: (account) => fetchLegacyCerts(rt.http(slug, serverUrl), account),
     installTransport: installCoreHttpTransport,
     installSender: installCoreMessageSender,

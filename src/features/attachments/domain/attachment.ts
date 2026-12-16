@@ -27,8 +27,11 @@ export interface AttachmentsContent {
 
 export const ATTACHMENT_CONTENT_TYPE = "puffo/message+attachments/v1";
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
-/** Files up to this size are sealed and uploaded in one piece (version 1). */
-export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
+/**
+ * Files up to this size are sealed and uploaded in one piece (version 1). The one-piece path builds the file as a
+ * base64 string inside the page, which takes about 80 times the file's size in memory (155 MB for 2 MB), so it stays small.
+ */
+export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 /** Larger files are streamed (version 2) up to this size. */
 export const MAX_LARGE_ATTACHMENT_BYTES = 1024 * 1024 * 1024;
 export const STREAM_CHUNK_BYTES = 1024 * 1024;

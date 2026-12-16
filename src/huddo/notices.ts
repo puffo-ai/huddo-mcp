@@ -10,7 +10,9 @@ interface Getter {
   get<T = unknown>(path: string): Promise<T>;
 }
 
+// @story web.chat.notices
 export async function fetchNotices(http: Getter, spaceId: string, since = 0): Promise<SpaceNotice[]> {
+  // @story-line web.chat.notices-get
   const resp = await http.get<{ notices?: SpaceNotice[] }>(
     `/v2/notices/space/${encodeURIComponent(spaceId)}?since=${since}`,
   );

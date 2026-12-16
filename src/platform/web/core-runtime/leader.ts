@@ -141,6 +141,7 @@ export class CoreLeader {
       this.yieldedTicks = 0;
     } else if (!this.queued.length || this.yieldedTicks >= MAX_YIELDED_TICKS) {
       this.yieldedTicks = 0;
+      // @story-line web.core.poll
       this.runtime.poll();
     } else {
       this.yieldedTicks += 1;
@@ -149,6 +150,7 @@ export class CoreLeader {
     const socket = this.socket;
     if (socket && this.clock() - socket.heardAt > SOCKET_SILENCE_MS) {
       socket.heardAt = this.clock();
+      // @story-line web.core.socket-silent
       this.command({ type: "realtime_reconnect" });
     }
   }
@@ -293,6 +295,7 @@ export class CoreLeader {
       if (!page.ok.request) return this.backfilled(v, payload, 0);
       cursor = page.ok.cursor ?? cursor;
       const reply = await this.send(v, "GET", page.ok.request);
+      // @story-line web.core.history-page-failed
       if ("envelope" in reply) return reply.envelope;
       const stored = this.core<{ total: number; next: unknown }>(v, "store_history_page", {
         ...payload,

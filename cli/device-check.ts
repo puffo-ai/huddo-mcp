@@ -38,6 +38,21 @@ export function deviceRejection(e: unknown): string | null {
   }
 }
 
+// The cert that a `cert_not_found` names in `missing_cert` (huddo-server#238): "subkey", "device" or "identity". An
+// older server leaves it out, and then only a device check tells them apart.
+export function missingCert(e: unknown): string | null {
+  if (!(e instanceof HttpError) || e.status !== 401) return null;
+  try {
+    const missing = (JSON.parse(e.body) as { missing_cert?: unknown }).missing_cert;
+    return typeof missing === "string" ? missing : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the CLI says when the server no longer has the identity: a new device cannot fix that. */
+export const IDENTITY_GONE = "the server no longer has this identity (cert_not_found, missing identity), so a backup of it cannot help; join again with `huddo join <invite>`";
+
 // What a command prints for such an answer, instead of the raw body.
 export function deviceRejectionText(e: unknown): string | null {
   const code = deviceRejection(e);

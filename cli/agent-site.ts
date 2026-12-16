@@ -213,14 +213,14 @@ const SCHEDULED_CHECK = "Yes, with a scheduled check (answers can take as long a
  * of the Codex app name the same product. A row asked the person which one it is, and no chat asked (4 of 4, staging
  * trial, 2026-11-24 and 2026-11-25). From 2026-11-25 the row had its own page with the hosted Huddo connector: with the
  * CLI, each scheduled run waited for an approval of its command, and then the CLI had no network. Since 2026-12-02 the
- * row uses the Codex CLI page: the Huddo CLI with the `codex queue` bridge, not a scheduled task (product decision). The
- * listed ChatGPT plugin is deprecated, and `codex queue` was tested in the app.
+ * row uses the Codex CLI page: the Huddo CLI with the `codex queue` bridge, not a scheduled task (decision of Han). The
+ * listed ChatGPT plugin is deprecated, and Han tested `codex queue` in the app.
  *
  * Each ChatGPT and Codex row names what the instructions say, and where the commands run (review of Codex, 2026-12-02).
  * Before, the Chat row and the Codex CLI row had only what the instructions do not say, so the Chat row was also true
- * for Codex CLI. Codex in the cloud had no row. It uses the Work cloud page with the MCP server (product decision). No
+ * for Codex CLI. Codex in the cloud had no row. It uses the Work cloud page with the MCP server (decision of Han). No
  * trial covers it or the bridge in a Work chat. The pages do not say so: when a step does not work, the agent sends the
- * person to huddo-support@puffo.ai (product decision, 2026-12-02). docs/agent-products.md keeps what is not tested. A sandbox on the person's
+ * person to huddo-support@puffo.ai (decision of Han, 2026-12-02). docs/agent-products.md keeps what is not tested. A sandbox on the person's
  * computer is not a cloud environment: the rows ask where the commands run, not if a sandbox limits them.
  *
  * Claude Duet uses the Claude app page (decision of 2026-11-25). It is a research preview with its own cloud computer,
@@ -363,7 +363,7 @@ export interface EnvRoute {
 /**
  * For an unknown host. The agent reads the page of the first row that is true for it. Every row uses the CLI. When no
  * row is true, Huddo does not support the host yet (notSupported): the hosted MCP server is only for ChatGPT and Claude
- * (product decisions, 2026-12-11).
+ * (decisions of Han, 2026-12-11).
  */
 export const ENV_ROUTES: EnvRoute[] = [
   {

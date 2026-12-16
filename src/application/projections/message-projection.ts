@@ -62,6 +62,7 @@ export function publishLiveProjectionChanged(
 }
 
 export function publishCoreProjectionChanged(): boolean {
+  // @story-line web.core.rows-changed
   return messageProjection.touchBound({ operationId: null, reason: "live", changedCount: 1 });
 }
 

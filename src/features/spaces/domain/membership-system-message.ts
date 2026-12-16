@@ -303,6 +303,7 @@ export function shouldRetryMembershipSynthesis(
   if (evt.kind === REDEEM_INVITE_CAPABILITY_KIND) {
     return ctx.targetCount === 0
       || ctx.waitingForGrantedChannels
+      // @story-line web.realtime.member-line-check-failed
       || ctx.waitingForAuthoritativeRosters
       || !ctx.hasStore;
   }

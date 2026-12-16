@@ -30,7 +30,7 @@ const MIME: Record<string, string> = {
   ".mp3": "audio/mpeg",
 };
 
-/** Uploads the file at `path`: in one piece up to 32 MB (then read back to check it), streamed from disk above. */
+/** Uploads the file at `path`: in one piece up to 2 MB (then read back to check it), streamed from disk above. */
 // @story cli.send.upload-file
 export async function uploadFileArg(crypto: CryptoOps, http: PuffoHttpClient, path: string): Promise<AttachmentReference> {
   // @story-line cli.send.file-refused

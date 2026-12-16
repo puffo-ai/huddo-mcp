@@ -1,17 +1,12 @@
 import { MENTION_OR_ALL_RE } from "../shared/text/mention";
 import { findAppLinks } from "./app-links";
+import { MAX_KEY_LINES, MAX_KEY_SHARE, MAX_TOPIC_CHARS, MIN_KEY_TEXT_CHARS } from "./key-line-limits";
 import { TRAILING_PUNCT, URL_RE } from "./url-stop";
 
-/** At most this many key lines show on one message; with more, none show. */
-export const MAX_KEY_LINES = 3;
-/** The kept key lines may cover at most this share of the text (keyLineLength), measured after every other drop. */
-export const MAX_KEY_SHARE = 0.25;
-/** A text shorter than this (keyLineLength) gets no key lines. */
-export const MIN_KEY_TEXT_CHARS = 200;
+export { MAX_KEY_LINES, MAX_KEY_SHARE, MAX_TOPIC_CHARS, MIN_KEY_TEXT_CHARS };
+
 /** A body field with more entries than this is ignored, so a crafted message costs little to check. */
 export const MAX_KEY_LINES_READ = 10;
-/** A topic counts at most this many (keyLineLength): a few words. */
-export const MAX_TOPIC_CHARS = 40;
 
 /**
  * The code points below U+10000 that count 2 toward the key-line limits: Hangul jamo; CJK radicals, punctuation, kana,
@@ -130,9 +125,11 @@ export interface KeyLineNames {
   topic: string;
 }
 
+const DOUBLE_COUNT = "CJK, full-width forms and non-BMP code points such as the emoji 😀 count double";
+
 /** What a sender is told about a dropped key line, after the send or in a refusal. */
 export const KEY_LINE_DROP_WHY: Record<KeyLineDrop, string> = {
-  "short-text": `the text is under ${MIN_KEY_TEXT_CHARS} characters (${MIN_KEY_TEXT_CHARS / 2} in Chinese, Japanese or Korean)`,
+  "short-text": `the text is under ${MIN_KEY_TEXT_CHARS} characters (${DOUBLE_COUNT})`,
   empty: "empty",
   "line-break": "spans a line break",
   duplicate: "given twice",
@@ -140,7 +137,7 @@ export const KEY_LINE_DROP_WHY: Record<KeyLineDrop, string> = {
   splits: "cuts a mention, link or code",
   overlaps: "overlaps an earlier key line",
   "too-many": `more than ${MAX_KEY_LINES} key lines`,
-  "too-long": `key lines over ${MAX_KEY_SHARE * 100}% of the text: mark a short phrase or one sentence, not a whole line`,
+  "too-long": `key lines over ${MAX_KEY_SHARE * 100}% of the text`,
 };
 
 /** `"line" (why); …`, each line cut to 60 characters. The caller makes it safe to print. */
@@ -148,24 +145,24 @@ export const droppedKeyLines = (dropped: KeyLineCheck["dropped"]): string =>
   dropped.map((d) => `"${d.line.slice(0, 60)}" (${KEY_LINE_DROP_WHY[d.reason]})`).join("; ");
 
 /** What a sender is asked to give as a topic. */
-const TOPIC_ASK = `a few words copied word for word from the text that say what it is about, at most ${MAX_TOPIC_CHARS} characters (${MAX_TOPIC_CHARS / 2} in Chinese, Japanese or Korean)`;
+const TOPIC_ASK = `copied exactly from the text, at most ${MAX_TOPIC_CHARS} counted characters`;
 
 /**
  * Why a text of MIN_KEY_TEXT_CHARS or more is not sent: its key lines are absent (`undefined`), or given and every one
  * is dropped; or its topic is absent or can't show. Agents skipped the reminder after the send, then marked whole
- * lines that all dropped, and both times people in Boss mode got a long message to read whole. An empty list opts out
+ * lines that all dropped, and both times people in ADHD mode got a long message to read whole. An empty list opts out
  * of both.
  */
 export function keyLinesRefusal(text: string, lines: readonly string[] | undefined, names: KeyLineNames, topic?: string): string | null {
   const length = keyLineLength(text);
   if (length < MIN_KEY_TEXT_CHARS || lines?.length === 0) return null;
   const check = lines ? checkKeyLines(text, lines) : null;
-  const counts = `the text counts ${length} characters (@mentions included; a Chinese, Japanese or Korean character counts 2)`;
+  const counts = `the text counts ${length} characters (@mentions included; ${DOUBLE_COUNT})`;
   if (!check?.kept.length) {
     const why = check ? `, and none of the key lines given can show: ${droppedKeyLines(check.dropped)}.` : ".";
     return (
       `not sent: ${counts}, and ${MIN_KEY_TEXT_CHARS} or more needs key lines and a topic${why} ` +
-      `Send it again with 1 or 2 ${names.lines}, each a short phrase copied word for word from the text, and one ${names.topic}, ${TOPIC_ASK}; ` +
+      `Send it again with 1 to ${MAX_KEY_LINES} ${names.lines} copied exactly from the text (at most ${MAX_KEY_SHARE * 100}% in total), and one ${names.topic}, ${TOPIC_ASK}; ` +
       `or with ${names.none} to send it without either.`
     );
   }
@@ -244,7 +241,7 @@ export const TOPIC_DROP_WHY: Record<TopicDrop, string> = {
   empty: KEY_LINE_DROP_WHY.empty,
   "line-break": KEY_LINE_DROP_WHY["line-break"],
   padded: "starts or ends with a space",
-  "too-long": `over ${MAX_TOPIC_CHARS} characters (${MAX_TOPIC_CHARS / 2} in Chinese, Japanese or Korean)`,
+  "too-long": `over ${MAX_TOPIC_CHARS} counted characters (${DOUBLE_COUNT})`,
   "not-in-text": KEY_LINE_DROP_WHY["not-in-text"],
   "inside-word": "its first place in the text is inside a longer word: pick a longer phrase",
   splits: KEY_LINE_DROP_WHY.splits,

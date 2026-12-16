@@ -129,6 +129,7 @@ interface StateResponse {
   reactions: Record<string, { emoji: string; slugs: string[] }[]>;
 }
 
+// @story web.chat.reactions-snapshot
 export async function fetchReactionSnapshot(
   http: SignedHttp,
   spaceId: string,
@@ -139,6 +140,7 @@ export async function fetchReactionSnapshot(
   const asOfByTarget = new Map<string, number>();
   const newest = [...new Set(targets)].slice(-QUERY_MAX_IDS);
   if (!newest.length) return { asOfSeq: 0, state, asOfByTarget };
+  // @story-line web.chat.reactions-query
   const res = await http.post<StateResponse>(`/v2/reactions/channel/${encodeURIComponent(channelId)}/query`, {
     space_id: spaceId,
     targets: newest,

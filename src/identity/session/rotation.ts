@@ -120,6 +120,7 @@ export async function mintAndPostSubkey(opts: {
     crypto,
   }, "POST", "/devices/subkeys", body);
 
+  // @story-line cli.session.subkey-post
   const resp = await postSubkeyCertificate(serverUrl, {
     method: "POST",
     headers: authHeadersToRecord(auth),
@@ -144,6 +145,7 @@ export async function mintAndPostSubkey(opts: {
     subkey_secret_key: issued.secretKey,
     expires_at: cert.expires_at as number,
   };
+  // @story-line cli.session.subkey-saved
   await keyStore.saveSession(session, assertCurrent);
   return cert;
 }
@@ -178,6 +180,7 @@ export async function retryOnRotationRace<T>(
       lastErr = e;
     }
   }
+  // @story-line cli.session.subkey-gives-up
   throw lastErr;
 }
 
@@ -191,6 +194,7 @@ export async function retryUntilSubkeyReady<T>(
     try {
       return await fn();
     } catch (error) {
+      // @story-line cli.session.subkey-not-ready
       if (!(error instanceof HttpError) || error.status !== 401) throw error;
       lastErr = error;
     }

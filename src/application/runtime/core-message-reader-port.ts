@@ -56,6 +56,7 @@ let installed: CoreMessageReader | null = null;
 const waiters = new Set<(reader: CoreMessageReader) => void>();
 const readerListeners = new Set<() => void>();
 
+// @story web.core.reader-ready
 export function installCoreMessageReader(reader: CoreMessageReader | null): void {
   installed = reader;
   if (reader) for (const waiter of [...waiters]) waiter(reader);

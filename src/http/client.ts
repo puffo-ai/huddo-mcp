@@ -153,6 +153,7 @@ export class PuffoHttpClient {
     body: Uint8Array = new Uint8Array(0),
     opts?: { timeoutMs?: number; headers?: Record<string, string> },
   ): Promise<T> {
+    // @story-line web.api.page-route
     if (!this.viaCore(method, path)) await this.ensureSubkey();
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
@@ -174,16 +175,20 @@ export class PuffoHttpClient {
       return this.doRequest(method, path, body, timeoutMs, extraHeaders);
     }
     let response = await this.doRequest(method, path, body, timeoutMs);
+    // @story-line web.api.page-refused
     if (response.status !== 401) return response;
 
     const recovery = (async () => {
+      // @story-line web.api.page-unauthorized
       for (const delay of UNAUTHORIZED_REQUEST_RETRY_DELAYS_MS.slice(1)) {
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       this.assertSessionCurrent();
+      // @story-line web.api.page-ask-again
       response = await this.doRequest(method, path, body, timeoutMs);
       if (response.status !== 401) return response;
       }
 
+      // @story-line web.api.page-recover
       await this.recoverSession(this.assertSessionCurrent.bind(this));
       this.assertSessionCurrent();
       return this.doRequest(method, path, body, timeoutMs);
@@ -199,6 +204,7 @@ export class PuffoHttpClient {
     } catch (error) {
       if (error instanceof HttpError && error.status === 401) throw error;
       if (error instanceof StaleHttpSessionError) throw error;
+      // @story-line web.api.recovery-timeout
       if (error instanceof HttpTimeoutError) throw new SessionRecoveryError(error);
       throw error;
     } finally {
@@ -211,7 +217,7 @@ export class PuffoHttpClient {
     await this.rotateSubkey(assertCurrent);
     await retryUntilSubkeyReady(async () => {
       assertCurrent();
-      const response = await this.doRequest(
+      const response = await this.pageRequest(
         "GET",
         "/spaces",
         new Uint8Array(0),
@@ -261,6 +267,7 @@ export class PuffoHttpClient {
     extraHeaders?: Record<string, string>,
   ): Promise<Response> {
     const startedAt = Date.now();
+    // @story-line web.api.core-route
     const core = await awaitCoreHttpTransportFor(this.serverUrl, this.slug, method, path, timeoutMs);
     if (core) {
       if (extraHeaders && Object.keys(extraHeaders).length > 0) {
@@ -270,6 +277,7 @@ export class PuffoHttpClient {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const left = Math.max(0, timeoutMs - (Date.now() - startedAt));
       const deadline = new Promise<never>((_, reject) => {
+        // @story-line web.api.core-timeout
         timer = setTimeout(() => reject(new HttpTimeoutError(method, path, timeoutMs)), left);
       });
       try {
@@ -278,10 +286,22 @@ export class PuffoHttpClient {
         clearTimeout(timer);
       }
     }
+    return this.pageRequest(method, path, body, timeoutMs, extraHeaders);
+  }
+
+  private async pageRequest(
+    method: string,
+    path: string,
+    body: Uint8Array,
+    timeoutMs: number,
+    extraHeaders?: Record<string, string>,
+  ): Promise<Response> {
+    // @story-line web.api.page-signs
     const headers = { ...(await this.authHeaders(method, path, body)), ...extraHeaders };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
+      // @story-line web.api.page-answer
       return await fetch(`${this.serverUrl}${path}`, {
         method,
         headers,
@@ -291,9 +311,11 @@ export class PuffoHttpClient {
         signal: ctrl.signal,
       });
     } catch (err) {
+      // @story-line web.api.page-timeout
       if (ctrl.signal.aborted) {
         throw new HttpTimeoutError(method, path, timeoutMs);
       }
+      // @story-line web.api.page-network
       throw err;
     } finally {
       clearTimeout(timer);
@@ -308,6 +330,7 @@ export class PuffoHttpClient {
     this.assertSessionCurrent();
     const session = await loadLegacySession(this.keyStore, this.slug);
     this.assertSessionCurrent();
+    // @story-line web.api.page-subkey-old
     if (!session || needsRotation(session.expires_at)) {
       await this.rotateSubkeyWithRetry(this.assertSessionCurrent.bind(this));
       return;
@@ -338,10 +361,12 @@ export class PuffoHttpClient {
     return trackSubkeyRotationTransaction(async () => {
       const assertOwner = assertCurrent ?? this.assertSessionCurrent.bind(this);
       assertOwner();
+      // @story-line web.api.page-subkey-failed
       const certificate = await retryOnRotationRace(() => this.rotateSubkey(assertOwner));
+      // @story-line web.api.subkey-ready-check
       await retryUntilSubkeyReady(async () => {
         assertOwner();
-        const response = await this.doRequest(
+        const response = await this.pageRequest(
           "GET",
           "/spaces",
           new Uint8Array(0),
@@ -379,6 +404,7 @@ export class PuffoHttpClient {
     }
   }
 
+  // @story web.api.answer
   private async handleResponse<T>(resp: Response): Promise<T> {
     const text = await resp.text();
     if (!resp.ok) {

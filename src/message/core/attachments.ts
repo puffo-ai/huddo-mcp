@@ -101,6 +101,7 @@ export async function encryptAndUploadAttachment(
   const prepared = transactionId && loadPrepared
     ? await loadPrepared(transactionId, create)
     : await create();
+  // @story-line core.upload.small
   const resp = await http.postBytes<{ blob_id: string; size_bytes: number }>(
     transactionId
       ? `/blobs/upload?transaction_id=${encodeURIComponent(transactionId)}`
@@ -195,6 +196,7 @@ export async function downloadAndDecryptAttachment(
   if (isStreamedAttachment(meta)) {
     const blobStream = crypto.blobStream;
     if (!blobStream) throw new Error("large attachments need the wasm crypto build");
+    // @story-line core.download.big-again
     return withRetries(async () => {
       const out = new Uint8Array(meta.size_bytes ?? meta.size);
       let offset = 0;

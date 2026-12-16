@@ -1,5 +1,6 @@
 import { CoreRequestError, HttpError } from "../src/http/types";
 import { refusalSentence } from "../src/huddo/moderation";
+import { HANDOVER_REFUSAL } from "../src/huddo/owner-family";
 import { roomTerms } from "../src/huddo/room-terms";
 import { NetworkError } from "./deadline";
 import { UserError } from "./text-args";
@@ -47,6 +48,20 @@ export function archivedRoom(e: unknown, room: { name: string }, change: string)
 /** A `.catch` that turns SPACE_ARCHIVED into `archivedRoom` and passes every other failure on. */
 export const unlessArchived = (room: { name: string }, change: string) => (e: unknown): never => {
   throw archivedRoom(e, room, change) ?? e;
+};
+
+/**
+ * For `leave --to` and `transfer`: the server refuses the new owner in the same batch as the leave, so nothing
+ * happened and the caller still owns the room. An archived room says so; anything else stays as it is.
+ */
+// @story cli.transfer.refused
+export const handoverFailed = (room: { name: string }, heir: string) => (e: unknown): never => {
+  const archived = archivedRoom(e, room, "it can't be handed over");
+  if (archived) throw archived;
+  if (statusOf(e) === 403 && HANDOVER_REFUSAL.test(textOf(e))) {
+    throw new UserError(`${heir} can't own "${room.name}", so you still own it: pick another member, or archive it`);
+  }
+  throw e;
 };
 
 /** For `delete`: one sentence for each refusal of the server; anything else stays as it is. */

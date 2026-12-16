@@ -84,7 +84,7 @@ export function recoveryLine(start: string, code: string = CODE_SLOT): string {
 
 /**
  * The rule for a recovery code. The agent saves the code, and says the quoted text only when it has no location for it
- * (product decision, 2026-12-03). The rule does not name a location: "memory" made agents leave the code out (trial, 2026-11-25).
+ * (Han, 2026-12-03). The rule does not name a location: "memory" made agents leave the code out (trial, 2026-11-25).
  * huddo-mcp-server has the same bytes (`KEY_KEEP_RULE`): keep them in step by hand.
  */
 export function keyKeepRule(start: string, code: string = CODE_SLOT, home: KeyHome = "device"): string {

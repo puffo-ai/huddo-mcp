@@ -66,6 +66,7 @@ export class HttpError extends Error {
 
 /** A signed request the core runtime refused or could not send, with its error code ("network_unavailable", …)
  * and, when the server answered, its HTTP status. */
+// @story web.api.request-error
 export class CoreRequestError extends Error {
   constructor(
     public readonly code: string,

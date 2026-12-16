@@ -176,6 +176,7 @@ export async function unfurlResponse(raw: string | null, fetchImpl: typeof fetch
   if (!target) return json(400, '{"error":"BAD_URL"}');
   try {
     const preview = await unfurl(target, fetchImpl, guard);
+    // @story-line web.unfurl.ok
     return preview ? json(200, JSON.stringify(preview)) : json(502, '{"error":"UNREACHABLE"}');
   } catch {
     return json(502, '{"error":"UNREACHABLE"}');
@@ -200,6 +201,7 @@ export async function unfurlImageResponse(raw: string | null, fetchImpl: typeof 
     }
     const bytes = await readCapped(found.response, MAX_IMAGE_BYTES + 1);
     if (bytes.byteLength > MAX_IMAGE_BYTES) return json(413, '{"error":"TOO_LARGE"}');
+    // @story-line web.unfurl.picture-ok
     return { status: 200, body: bytes, contentType: type };
   } catch {
     return json(502, '{"error":"UNREACHABLE"}');

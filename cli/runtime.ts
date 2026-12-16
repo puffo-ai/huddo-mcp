@@ -13,7 +13,8 @@ import {
 } from "../src/application/runtime/spaces-membership-command-port";
 import { FileKeyStore } from "./keystore";
 import { setWhisperOpener } from "./rows";
-import { openWhisper } from "../src/huddo/whisper";
+import { openWhisperResult } from "../src/huddo/whisper";
+import { accountWhisperSecret } from "../src/shared/account-whisper-key";
 import { SERVER_URL, listIdentitySlugs, loadConfig } from "./home";
 import { cliClientLabel, installClientLabel } from "../src/http/client-label";
 import { VERSION } from "./version";
@@ -71,10 +72,27 @@ export function activeSlug(as?: string): string | null {
 export function accountFor(rt: Runtime, slug: string): Account {
   const identity = rt.keyStore.identity(slug);
   if (!identity) throw new Error(`no identity ${slug} in this HUDDO_HOME`);
+  // The account whisper key first, then the device key: a whisper sent before this device was added opens too.
   setWhisperOpener((sealed, ctx) =>
     sealed.to === identity.slug || ctx.sender === identity.slug
-      ? openWhisper(rt.crypto, sealed, ctx, identity.device_id, (enc, info, aad, ct) =>
-          rt.crypto.hpkeOpen(identity.kem_secret_key, enc, info, aad, ct))
+      ? openWhisperResult(
+          rt.crypto,
+          sealed,
+          ctx,
+          identity.device_id,
+          (enc, info, aad, ct) => rt.crypto.hpkeOpen(identity.kem_secret_key, enc, info, aad, ct),
+          {
+            slug: identity.slug,
+            open: (version, enc, info, aad, ct) => {
+              const secret = accountWhisperSecret(rt.crypto, identity.root_secret_key, version);
+              try {
+                return rt.crypto.hpkeOpen(secret, enc, info, aad, ct);
+              } finally {
+                secret.fill(0);
+              }
+            },
+          },
+        )
       : null);
   const serverUrl = process.env.HUDDO_SERVER_URL ? SERVER_URL : identity.server_url;
   return { identity: { ...identity, server_url: serverUrl }, http: rt.http(identity.slug, serverUrl) };

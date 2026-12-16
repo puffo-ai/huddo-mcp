@@ -110,6 +110,7 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export function listApps(http: SignedHttp, spaceId: string): Promise<AppMeta[]> {
+  // @story-line web.apps.list-ask
   return call(async () => (await http.get<{ apps: AppMeta[] }>(base(spaceId))).apps);
 }
 
@@ -121,17 +122,21 @@ export function updateAppSettings(http: SignedHttp, spaceId: string, appId: stri
   return call(() => http.post<AppMeta>(`${base(spaceId)}/${enc(appId)}/settings`, input as unknown as Record<string, unknown>));
 }
 
+// @story web.apps.delete-run
 export function deleteApp(http: SignedHttp, spaceId: string, appId: string): Promise<void> {
   return call(async () => {
+    // @story-line web.apps.delete-send
     await http.delete(`${base(spaceId)}/${enc(appId)}`);
   });
 }
 
 export function getAppState<S = Record<string, unknown>>(http: SignedHttp, spaceId: string, appId: string): Promise<AppStateSnapshot<S>> {
+  // @story-line web.apps.state-ask
   return call(() => http.get<AppStateSnapshot<S>>(`${base(spaceId)}/${enc(appId)}/state`));
 }
 
 export function getAppCode(http: SignedHttp, spaceId: string, appId: string): Promise<{ code: string; version: number; schema_version: number }> {
+  // @story-line web.apps.code-ask
   return call(() => http.get(`${base(spaceId)}/${enc(appId)}/code`));
 }
 
@@ -169,6 +174,7 @@ export function getAppVersion(http: SignedHttp, spaceId: string, appId: string, 
     cachedRequest(
       `app-version:${spaceId}:${appId}:${version}`,
       async () => {
+        // @story-line web.room-home.version-ask
         const out = await http.get<AppVersion>(`${base(spaceId)}/${enc(appId)}/versions/${version}`);
         storeCachedRequest(codeKey(spaceId, { ...out, app_id: appId }), { code: out.code, version: out.version, schema_version: out.schema_version });
         // The server also answers with the live version (archived_at null), which stays writable.
@@ -189,14 +195,17 @@ export async function cachedAppCode(
   meta: Pick<AppMeta, "app_id" | "version" | "schema_version">,
 ): Promise<{ code: string; version: number; schema_version: number }> {
   const key = codeKey(spaceId, meta);
+  // @story-line web.apps.code-cached
   const out = await cachedRequest(key, () => getAppCode(http, spaceId, meta.app_id), Infinity);
   if (out.version !== meta.version || out.schema_version !== meta.schema_version) forgetCachedRequest(key);
   return out;
 }
 
+// @story web.apps.saving
 export function submitOps(http: SignedHttp, spaceId: string, appId: string, input: OpsInput): Promise<{ revision: number; replayed: boolean }> {
   if (input.app_version !== undefined && isKeptVersion(spaceId, appId, input.app_version))
     return Promise.reject(new AppError("READ_ONLY", `this is version ${input.app_version}, kept read-only; open the latest version to make changes`));
+  // @story-line web.apps.ops-send
   return call(() => http.post(`${base(spaceId)}/${enc(appId)}/ops`, input as unknown as Record<string, unknown>));
 }
 

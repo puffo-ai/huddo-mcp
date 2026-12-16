@@ -31,6 +31,7 @@ export function createCoreHttpTransport(
   return {
     serverUrl,
     slug,
+    // @story web.api.core-send
     async send(method, path, body) {
       const [route, search = ""] = path.split("?");
       const payload = {
@@ -41,11 +42,14 @@ export function createCoreHttpTransport(
         ...requestBody(body),
       };
       const outcome = await client.call("request", JSON.stringify({ v: 2, name: "signed_request", payload }));
+      // @story-line web.api.core-no-answer
       if (outcome.status === "unknown") throw unknownOutcome(`${method} ${route}:`, outcome);
       const envelope = JSON.parse(outcome.envelope) as SignedResponse;
+      // @story-line web.api.core-refused
       if (!envelope.ok) throw new CoreRequestError(envelope.err?.code ?? "unknown", `${method} ${route}: ${envelope.err?.code}: ${envelope.err?.message}`);
       const { status, body_b64 } = envelope.ok;
       const bytes = fromBase64(body_b64);
+      // @story-line web.api.core-answer
       return new Response(status === 204 || status === 304 ? null : bytes, { status });
     },
   };

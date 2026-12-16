@@ -22,10 +22,17 @@ export class PairingError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's own refusal, so a screen can read its status like any other request's. */
+    readonly cause?: unknown,
+    /** The server said the room itself is gone (deleted), not that the code is wrong. */
+    readonly roomGone = false,
   ) {
     super(message);
   }
 }
+
+/** The server's message for a deleted room (`ROOM_NOT_FOUND` in huddo-server). */
+const ROOM_GONE = "room not found";
 
 const FRIENDLY: Record<number, string> = {
   403: "not a member of this room",
@@ -39,20 +46,25 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
     return await run();
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
-    let message: string | undefined = FRIENDLY[e.status];
-    if (!message) {
-      try {
-        message = (JSON.parse(e.body) as { message?: string }).message;
-      } catch {
-        message = undefined;
-      }
+    let said: string | undefined;
+    try {
+      said = (JSON.parse(e.body) as { message?: string }).message;
+    } catch {
+      said = undefined;
     }
-    throw new PairingError(e.status, message ?? `pairing failed (${e.status})`);
+    const message = FRIENDLY[e.status] ?? said;
+    throw new PairingError(e.status, message ?? `pairing failed (${e.status})`, e, e.status === 404 && said === ROOM_GONE);
   }
 }
 
 /** What a six-box code entry says when the server refuses the code (pairing, linking a phone). */
 export const INCORRECT_CODE_TEXT = "Incorrect code. Try again.";
+const ROOM_GONE_TEXT = "This room no longer exists.";
+
+/** An unpair the server refused: its status reads like any request's (too many tries, busy), never the support line. */
+export function unpairErrorText(err: unknown): string {
+  return errorText(err instanceof PairingError && err.cause !== undefined ? err.cause : err, "remove-member");
+}
 
 // The Pair screen speaks to a person in sentences; FRIENDLY above stays as the CLI's short reasons.
 const PAIR_SCREEN_TEXT: Record<number, string> = {
@@ -66,12 +78,17 @@ const PAIR_SCREEN_TEXT: Record<number, string> = {
  * so both read as one message; `wrong` marks it so the boxes can show it.
  */
 export function pairErrorText(err: unknown): { text: string; wrong: boolean } {
+  // @story-line web.pair.claim-room-gone
+  if (err instanceof PairingError && err.roomGone) return { text: ROOM_GONE_TEXT, wrong: false };
   if (err instanceof PairingError && err.status === 404) return { text: INCORRECT_CODE_TEXT, wrong: true };
   if (err instanceof PairingError) {
     // A reason the server gave (such as an agent that is itself an operator) reads as a sentence; a bare status doesn't.
-    const reason = PAIR_SCREEN_TEXT[err.status] ?? (err.message.startsWith("pairing failed (") ? "Pairing didn't work. Try again." : asSentence(err.message));
+    // @story-line web.pair.claim-error
+    const failed = err.status >= 500 || err.message.startsWith("pairing failed (");
+    const reason = PAIR_SCREEN_TEXT[err.status] ?? (failed ? "Pairing didn't work. Try again." : asSentence(err.message));
     return { text: reason, wrong: false };
   }
+  // @story-line web.pair.claim-no-answer
   return { text: errorText(err, "account"), wrong: false };
 }
 
@@ -86,6 +103,7 @@ export function startPairing(http: SignedHttp, spaceId: string, code: string) {
   return call(() => http.post<{ ok: true; expires_in_s: number }>("/v2/pairings/start", { space_id: spaceId, code }));
 }
 
+// @story-line web.pair.claim-ask
 export function claimPairing(http: SignedHttp, spaceId: string, code: string) {
   return call(() => http.post<{ agent: string; operator: string }>("/v2/pairings/claim", { space_id: spaceId, code }));
 }
@@ -111,9 +129,12 @@ export function unpairAgent(http: SignedHttp, agent: string) {
  */
 export async function unpairChecked(http: SignedHttp, agent: string, operator: string): Promise<void> {
   try {
+    // @story-line web.pair.unpair-ask
     await unpairAgent(http, agent);
   } catch (err) {
+    // @story-line web.pair.unpair-check
     const pairs = await fetchPairs(http, [agent]).catch(() => null);
+    // @story-line web.pair.unpair-still-paired
     if (!pairs || pairs[agent] === operator) throw err;
   }
 }

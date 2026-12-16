@@ -6,7 +6,7 @@ import {
   parseMembershipSystemContent,
 } from "../src/features/spaces/domain/membership-system-message";
 import { isPlaintextEnvelope, type PlaintextMessageEnvelope } from "../src/message/core/types";
-import { whisperMarks, type WhisperBody, type WhisperContent } from "../src/huddo/whisper";
+import { whisperMarks, type WhisperBody, type WhisperContent, type WhisperOpenResult, type WhisperUnopened } from "../src/huddo/whisper";
 import type { Choice, ChoiceOption } from "../src/huddo/choices";
 import type { FormField, FormResponse } from "../src/huddo/forms";
 import { neutralizeTags, oneLine, projectContent, rowMarks } from "../src/huddo/projection";
@@ -16,7 +16,8 @@ import { formatBytes } from "../src/huddo/format-bytes";
 export { isPeer, operatorTag } from "../src/huddo/pairing";
 export { formatBytes, neutralizeTags };
 
-export type WhisperOpener = (sealed: WhisperContent, ctx: { spaceId: string; channelId: string; sender: string }) => WhisperBody | null;
+/** `null` for a whisper between others; a bare body is an opened one (older callers). */
+export type WhisperOpener = (sealed: WhisperContent, ctx: { spaceId: string; channelId: string; sender: string }) => WhisperOpenResult | WhisperBody | null;
 
 let whisperOpener: WhisperOpener | null = null;
 
@@ -34,7 +35,7 @@ export interface Row {
   replyTo: string | null;
   system?: { action: string; actor: string; target?: string };
   blocked?: boolean;
-  whisper?: { to: string; readable: boolean };
+  whisper?: { to: string; readable: boolean; unopened?: WhisperUnopened };
   via?: { appId: string; name: string };
   reactions?: { emoji: string; by: string[] }[];
   revision?: { kind: "edit" | "unsend"; target: string };
@@ -115,15 +116,17 @@ function rowFromPayload(seq: number, id: string, payload: RowPayload, channelId:
     return { ...base, text: projected.text, attachments: [], via: { appId: projected.via.appId, name: projected.via.name } };
   }
   const whisperRow = (sealed: WhisperContent, revises?: string): Row => {
-    const opened = typeof payload.space_id === "string"
+    const result = typeof payload.space_id === "string"
       ? whisperOpener?.(sealed, { spaceId: payload.space_id, channelId, sender: payload.sender_slug }) ?? null
       : null;
+    const opened = result === null ? null : "unopened" in result ? null : "body" in result ? result.body : result;
+    const unopened = result !== null && "unopened" in result ? result.unopened : undefined;
     return {
       ...base,
       text: opened?.text ?? "",
       attachments: opened?.attachments ?? [],
       ...(opened ? whisperMarks(opened) : {}),
-      whisper: { to: sealed.to, readable: opened !== null },
+      whisper: { to: sealed.to, readable: opened !== null, ...(unopened ? { unopened } : {}) },
       ...(revises ? { revision: { kind: "edit" as const, target: revises } } : {}),
     };
   };
@@ -171,6 +174,15 @@ export function parentPreview(row: Row, names: Record<string, string> = {}): str
   return count === 1 ? row.attachments[0].filename : `${count} attachments`;
 }
 
+// @story cli.rows.whisper-open
+function unopenedNote(reason: WhisperUnopened | undefined): string {
+  if (reason === "newer-key") return "(uses a newer key: run huddo update)";
+  if (reason === "not-decrypted") return "(did not open on this device)";
+  if (reason === "no-key") return "(sealed before this device could read it)";
+  if (reason === "pending") return "(not opened yet)";
+  return "";
+}
+
 export function formatRow(
   row: Row,
   names: Record<string, string>,
@@ -185,7 +197,7 @@ export function formatRow(
   if (row.system) return oneLine(`${head}* ${who(row.system.actor)} ${row.system.action}${row.system.target ? ` ${who(row.system.target)}` : ""}`);
   const flat = neutralizeTags(row.text.replace(/\r?\n/g, "\\n"));
   const mark = row.revision ? `[${row.revision.kind === "edit" ? "edits" : "unsent"} ${neutralizeTags(row.revision.target)}]` : "";
-  const parts = row.whisper ? [`[whisper to ${who(row.whisper.to)}]`, mark, row.whisper.readable ? flat : ""] : [mark, flat];
+  const parts = row.whisper ? [`[whisper to ${who(row.whisper.to)}]`, mark, row.whisper.readable ? flat : unopenedNote(row.whisper.unopened)] : [mark, flat];
   if (row.unsent) parts.push("[unsent]");
   else if (row.edited) parts.push("[edited]");
   parts.push(...rowMarks(row.replyTo ? { ...row, quote: undefined } : row, apps));

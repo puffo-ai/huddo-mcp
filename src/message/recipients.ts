@@ -1,6 +1,7 @@
 import type { PuffoHttpClient } from "../http/client";
 import type { CryptoOps } from "../http/types";
 import { idChunks } from "../http/query-ids";
+import { ACCOUNT_WHISPER_KEY_VERSION, identityRootFor, verifyAccountWhisperKey, type WhisperAccount } from "../shared/account-whisper-key";
 
 export interface RecipientDevice {
   device_id: string;
@@ -14,10 +15,16 @@ interface CertsActiveEntry {
   kem_public_key: string;
   signing_public_key: string;
   created_at: number;
+  /** The root key of the device's certificate. */
+  root_public_key?: string;
 }
 
 interface CertsActiveResponse {
   devices: CertsActiveEntry[];
+  /** The newest root-signed account whisper key of each asked slug; older servers leave it out. */
+  account_keys?: unknown[];
+  /** The identity certificate of each slug with an account key. */
+  identity_certs?: unknown[];
 }
 
 interface CertSyncEntry {
@@ -129,13 +136,47 @@ export async function fetchRecipientDevices(
   crypto: CryptoOps,
   slugs: string[],
 ): Promise<RecipientDevice[]> {
+  return (await fetchWhisperRecipients(http, crypto, slugs, { accounts: false })).devices;
+}
+
+/**
+ * The active devices of `slugs` and, from the same `/certs/active/query` answer, their account whisper keys whose
+ * root signature checks out with the identity certificate. A key that fails is left out, so the whisper is sealed
+ * for the devices only.
+ */
+// @story cli.whisper.account-keys
+export async function fetchWhisperRecipients(
+  http: PuffoHttpClient,
+  crypto: CryptoOps,
+  slugs: string[],
+  opts: { accounts?: boolean } = {},
+): Promise<{ devices: RecipientDevice[]; accounts: WhisperAccount[] }> {
   const unique = Array.from(new Set(slugs.filter(Boolean)));
-  if (unique.length === 0) return [];
+  if (unique.length === 0) return { devices: [], accounts: [] };
 
   const devices: CertsActiveEntry[] = [];
+  const records: Record<string, unknown>[] = [];
+  const certs: unknown[] = [];
   for (const chunk of idChunks(unique)) {
     const resp = await http.post<CertsActiveResponse>("/certs/active/query", { slugs: chunk });
     devices.push(...(resp.devices ?? []));
+    for (const record of resp.account_keys ?? []) if (record && typeof record === "object") records.push(record as Record<string, unknown>);
+    certs.push(...(resp.identity_certs ?? []));
+  }
+  const accounts: WhisperAccount[] = [];
+  if (opts.accounts !== false) {
+    for (const record of records) {
+      const slug = record.slug;
+      if (typeof slug !== "string" || !unique.includes(slug) || record.version !== ACCOUNT_WHISPER_KEY_VERSION) continue;
+      // The record must have the root key of the slug's devices in the same answer, the devices it seals for.
+      const slugDevices = devices.filter((d) => d.slug === slug);
+      if (!slugDevices.length || slugDevices.some((d) => d.root_public_key !== record.root_public_key)) continue;
+      // The root key comes from an identity certificate that signs itself, never from the record (#1547: the server
+      // still chooses that certificate).
+      const root = identityRootFor(crypto, certs, record.root_public_key);
+      const key = root ? verifyAccountWhisperKey(crypto, record, root, slug) : null;
+      if (key && !accounts.some((a) => a.slug === slug)) accounts.push({ slug, version: ACCOUNT_WHISPER_KEY_VERSION, public_key: key });
+    }
   }
 
   const recipients: RecipientDevice[] = [];
@@ -150,7 +191,7 @@ export async function fetchRecipientDevices(
     } catch {
     }
   }
-  return recipients;
+  return { devices: recipients, accounts };
 }
 
 export function validateRecipientsForChannel(

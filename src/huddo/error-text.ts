@@ -2,6 +2,7 @@ import { sendRefusal } from "../features/messages/ui";
 import { BROWSER_UNSUPPORTED } from "../platform/web/core-runtime/browser-support";
 import { UserFacingError } from "../shared/user-facing-error";
 import { sendLimitError } from "./moderation";
+import { HANDOVER_REFUSAL } from "./owner-family";
 import { revisionError } from "./revisions";
 
 // Screens may not import the HTTP layer (.dependency-cruiser.cjs, ui-no-infrastructure), so its errors are read by
@@ -16,7 +17,16 @@ const statusOf = (err: unknown) => httpError(err)?.status ?? coreError(err)?.sta
  * Core refuses a whisper's key lookup with stale_local_state when a recipient has no active device (or its device
  * certs didn't sync), so nothing is sealed or sent. Read by its code only: the message is core's wording.
  */
-export const recipientCantReceive = (err: unknown) => coreError(err)?.code === "stale_local_state";
+export const recipientCantReceive = (err: unknown) =>
+  // @story-line web.error-text.cert-sync-failed
+  coreError(err)?.code === "stale_local_state" && !CERT_SYNC_FAILED.test((err as Error).message);
+
+/** Core's two cert-sync failures share the code above, but they say nothing about the receiver: trying again can work. */
+const CERT_SYNC_FAILED = /recipient cert sync did not converge|active recipient devices are missing verified cert chains/;
+
+/** The server's 400 when a message already has its 20 different emojis; trying again can't work. */
+const EMOJI_CAP = /maximum number of different emojis/;
+const EMOJI_CAP_TEXT = "This message already has 20 different emojis. Use one of them.";
 
 /** The request never got there, or something on the way refused it. */
 export const OFFLINE_TEXT = "Can't reach Huddo. Check your connection or VPN, then try again.";
@@ -29,7 +39,7 @@ const SEND_SIGNED_OUT_TEXT = "You're signed out. Sign in again to send.";
 const ARCHIVED_TEXT = "This room is archived.";
 const CONTACT_SUPPORT_TEXT = "Something went wrong. Contact huddo-support@puffo.ai";
 /** No runtime can start in this browser, whatever the person was doing. */
-export const UNSUPPORTED_BROWSER_TEXT = "This browser can't save Huddo's data. Open this link in Safari or Chrome.";
+export const UNSUPPORTED_BROWSER_TEXT = "Huddo doesn't work in this browser. Open this link in Safari or Chrome.";
 export const browserUnsupported = (err: unknown) => coreError(err)?.code === BROWSER_UNSUPPORTED;
 /** A whisper's recipient whose devices can't take it now. */
 export const recipientUnavailableText = (name: string) => `${name} can't get messages right now. Try again later.`;
@@ -37,7 +47,7 @@ export const recipientUnavailableText = (name: string) => `${name} can't get mes
 export const SIGNED_OUT_TEXT = "You're signed out. Sign in again.";
 
 /** What the person was doing. The same status means different things on different calls, so each has its own lines. */
-export type ErrorOperation = "send-code" | "account" | "join" | "invite-link" | "send" | "delivery" | "revise" | "leave" | "remove-member" | "file" | "room-app" | "log-out" | "sms";
+export type ErrorOperation = "send-code" | "account" | "join" | "invite-link" | "send" | "delivery" | "revise" | "leave" | "archive" | "remove-member" | "file" | "room-app" | "log-out" | "sms";
 
 type Lines = (err: unknown) => string | null;
 
@@ -111,6 +121,11 @@ const OPERATIONS: Record<ErrorOperation, Lines> = {
     const refusal = sendRefusal(err);
     if (!refusal) return busy(err);
     if (refusal.code === "SPACE_ARCHIVED") return ARCHIVED_TEXT;
+    // @story-line web.error-text.revision-refused
+    const revision = revisionError({ body: refusal.body });
+    if (revision) return revision;
+    // @story-line web.error-text.emoji-cap
+    if (refusal.status === 400 && EMOJI_CAP.test(refusal.body)) return EMOJI_CAP_TEXT;
     const limit = sendLimit({ body: refusal.body });
     if (limit) return limit;
     // The server refuses a sender who left the room and a sender whose device key it can't verify with the same 403
@@ -124,7 +139,20 @@ const OPERATIONS: Record<ErrorOperation, Lines> = {
   },
   // An edit or unsend: the time windows and an already unsent message come first.
   revise: (err) => revisionError(err) ?? sendLimit(err) ?? archived(err) ?? busy(err),
-  leave: busy,
+  // An owner's leave hands the room over first. The server refuses a hand-over in an archived room, and to an agent or
+  // someone who has left since the dialog opened; the owner then picks again.
+  leave: (err) => {
+    const refusal = sendRefusal(err);
+    if (refusal?.code === "SPACE_ARCHIVED") return ARCHIVED_TEXT;
+    if (refusal?.status === 403 && HANDOVER_REFUSAL.test(refusal.body)) return "This person can't take over the room. Pick someone else.";
+    return busy(err);
+  },
+  // Archiving or unarchiving: the server allows only the owner and the people paired with them.
+  archive: withBusy((err) => {
+    const status = statusOf(err);
+    if (status === 403) return "Only the room's owner can do this.";
+    return status === 404 ? "This room no longer exists." : null;
+  }),
   "remove-member": busy,
   // Opening a file in the reader, under its "Couldn't open this file" heading. A file that came but couldn't be
   // decrypted or rendered is a preview failure, not a download failure, so it doesn't say to check the connection.

@@ -20,6 +20,7 @@ export type CoreMessageSender = Readonly<{
 let installed: CoreMessageSender | null = null;
 const waiters = new Set<(sender: CoreMessageSender) => void>();
 
+// @story web.core.sender-ready
 export function installCoreMessageSender(sender: CoreMessageSender | null): void {
   installed = sender;
   if (sender) for (const waiter of [...waiters]) waiter(sender);
